@@ -1,0 +1,17 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "side-tab",
+        "value": "*",
+        "files": [
+          "src/styles.css"
+        ],
+        "createdAt": "2026-12-19T13:12:17.388Z",
+        "reason": "The circular joystick base and thumb knob use opposing inset shadows to show a recessed track and a raised grip. Both controls already have full borders."
+      }
+    ]
+  }
+}
