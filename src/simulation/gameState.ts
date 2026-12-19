@@ -1,28 +1,25 @@
-import { animals, collectibles, landmarks, type AnimalId, type CollectibleDefinition, type LandmarkDefinition } from "../assets/manifest";
-import { loadSave, resetSave, saveGame, type SaveData } from "./save";
+import { animals, collectibles, landmarks, raceRoute, type AnimalId, type LandmarkDefinition } from "../assets/manifest";
+import { createDefaultSave, loadSave, saveGame } from "./save";
 
-export interface PlayerState {
-  animal: AnimalId;
-  position: { x: number; y: number; z: number };
-  velocity: { x: number; y: number; z: number };
-  heading: number;
-  grounded: boolean;
-  dashCooldown: number;
-  dashTimer: number;
-}
-
-export interface GameSnapshot {
-  save: SaveData;
-  player: PlayerState | null;
-  objective: LandmarkDefinition;
-  newlyUnlocked: LandmarkDefinition | null;
-  progressText: string;
+function createPlayer(animal: AnimalId, [x, , z]: [number, number, number]) {
+  return {
+    animal,
+    position: { x, y: 0, z },
+    velocity: { x: 0, y: 0, z: 0 },
+    heading: Math.PI,
+    grounded: true,
+    crouch: 0,
+    dashCooldown: 0,
+    dashTimer: 0,
+  };
 }
 
 export class GameState {
   save = loadSave();
-  player: PlayerState | null = this.save.animal ? this.createPlayer(this.save.animal) : null;
-  newlyUnlocked: LandmarkDefinition | null = null;
+  storageAvailable = true;
+  player = this.save.animal ? createPlayer(this.save.animal, this.save.lastSpawn) : null;
+  target: LandmarkDefinition | null = null;
+  race: { next: number; seconds: number } | null = null;
 
   get animalDefinition() {
     return animals.find((animal) => animal.id === this.player?.animal) ?? animals[0];
@@ -30,7 +27,7 @@ export class GameState {
 
   chooseAnimal(animal: AnimalId) {
     this.save.animal = animal;
-    this.player = this.createPlayer(animal);
+    this.player = createPlayer(animal, this.save.lastSpawn);
     this.persist();
   }
 
@@ -40,44 +37,41 @@ export class GameState {
   }
 
   restartAdventure() {
-    this.save = resetSave();
+    this.save = { ...createDefaultSave(), muted: this.save.muted };
     this.player = null;
-    this.newlyUnlocked = null;
+    this.target = null;
+    this.race = null;
+    this.persist();
   }
 
   updateDiscovery() {
     if (!this.player) return;
-    this.newlyUnlocked = null;
+    const { x, z } = this.player.position;
     for (const landmark of landmarks) {
-      const dx = landmark.position[0] - this.player.position.x;
-      const dz = landmark.position[2] - this.player.position.z;
-      if (Math.hypot(dx, dz) <= landmark.radius && !this.save.unlockedLandmarks.includes(landmark.id)) {
-        this.save.unlockedLandmarks.push(landmark.id);
-        this.save.collectedBadges.push(`${landmark.id}-badge`);
-        if (this.save.unlockedLandmarks.length === landmarks.length && !this.save.cosmetics.includes("golden-scarf")) {
-          this.save.cosmetics.push("golden-scarf");
-        }
-        this.newlyUnlocked = landmark;
-        this.persist();
-        return;
+      if (Math.hypot(landmark.position[0] - x, landmark.position[2] - z) > landmark.radius) continue;
+      if (this.target === landmark) this.target = null;
+      if (this.save.unlockedLandmarks.includes(landmark.id)) continue;
+      this.save.unlockedLandmarks.push(landmark.id);
+      this.save.collectedBadges.push(landmark.id + "-badge");
+      if (this.save.unlockedLandmarks.length === landmarks.length && !this.save.cosmetics.includes("golden-scarf")) {
+        this.save.cosmetics.push("golden-scarf");
       }
+      this.persist();
+      return landmark;
     }
   }
 
-  collectNearbyItem(): CollectibleDefinition | null {
-    if (!this.player) return null;
+  collectNearbyItem() {
+    if (!this.player) return;
+    const { x, z } = this.player.position;
     for (const item of collectibles) {
       if (this.save.collectedItems.includes(item.id)) continue;
-      const dx = item.position[0] - this.player.position.x;
-      const dz = item.position[2] - this.player.position.z;
-      if (Math.hypot(dx, dz) <= 3.4) {
-        this.save.collectedItems.push(item.id);
-        this.save.gumleafScore += 1;
-        this.persist();
-        return item;
-      }
+      if (Math.hypot(item.position[0] - x, item.position[2] - z) > 1.85) continue;
+      this.save.collectedItems.push(item.id);
+      this.save.gumleafScore++;
+      this.persist();
+      return item;
     }
-    return null;
   }
 
   respawnItem(id: string) {
@@ -86,41 +80,37 @@ export class GameState {
   }
 
   getObjective() {
-    return landmarks.find((landmark) => !this.save.unlockedLandmarks.includes(landmark.id)) ?? landmarks[0];
+    return this.target ?? landmarks.find((landmark) => !this.save.unlockedLandmarks.includes(landmark.id));
   }
 
-  snapshot(): GameSnapshot {
-    const objective = this.getObjective();
-    const count = this.save.unlockedLandmarks.length;
-    return {
-      save: this.save,
-      player: this.player,
-      objective,
-      newlyUnlocked: this.newlyUnlocked,
-      progressText:
-        count === landmarks.length
-          ? `${this.save.gumleafScore} gumleaves collected`
-          : `${count}/${landmarks.length} landmark badges · ${this.save.gumleafScore} gumleaves`,
-    };
+  startRace() {
+    if (!this.player) return;
+    this.player = createPlayer(this.player.animal, [0, 0, 8]);
+    this.race = { next: 0, seconds: 0 };
+    this.target = null;
+  }
+
+  updateRace(dt: number) {
+    const race = this.race;
+    const player = this.player;
+    if (!race || !player) return;
+    if (race.seconds === 0 && Math.hypot(player.velocity.x, player.velocity.z) < 0.1) return;
+    race.seconds += dt;
+    const [x, z] = raceRoute[race.next];
+    if (Math.hypot(player.position.x - x, player.position.z - z) > 2.65) return;
+    if (++race.next < raceRoute.length) return "gate";
+    const last = this.save.bestTimes[player.animal];
+    const best = !last || race.seconds < last;
+    if (best) this.save.bestTimes[player.animal] = race.seconds;
+    this.race = null;
+    this.persist();
+    return best ? "best" : "finish";
   }
 
   persist() {
     if (this.player) {
-      this.save.lastSpawn = [this.player.position.x, this.player.position.y, this.player.position.z];
+      this.save.lastSpawn = [this.player.position.x, 0, this.player.position.z];
     }
-    saveGame(this.save);
-  }
-
-  private createPlayer(animal: AnimalId): PlayerState {
-    const [x, y, z] = this.save.lastSpawn;
-    return {
-      animal,
-      position: { x, y, z },
-      velocity: { x: 0, y: 0, z: 0 },
-      heading: Math.PI,
-      grounded: true,
-      dashCooldown: 0,
-      dashTimer: 0,
-    };
+    this.storageAvailable = saveGame(this.save);
   }
 }

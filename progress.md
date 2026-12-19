@@ -9,3 +9,14 @@ Original prompt: Build an installable iPad-friendly Three.js adventure game wher
 - Added `window.render_game_to_text` for concise game-state inspection and extended smoke tests to verify character-drag movement.
 - Verified locally with `npm run build`, `npx playwright test`, and an iPad-sized gameplay screenshot after dragging the koala.
 - Investigated a reported post-deploy blank load. Root cause: the service worker used a fixed `canberra-animal-adventure-v1` cache and cache-first HTML, so iPads could keep an old `index.html` pointing at deleted Vite hashed JS assets. Patched `public/sw.js` to v2, network-first navigations, avoid caching failed responses, purge old caches, and claim clients. Added an app-side `controllerchange` reload so normal future updates refresh once without interrupting service worker activation.
+
+## 2026-12-19
+
+- Refresh the 3D landscape, animal movement and gameplay, including a working airport with landing planes. Preserve existing saves, touch support, installation and Pages deployment.
+- Baseline 860b215 builds. The first leaf was auto-collected on spawn, joystick movement could turn in endless circles, gameplay continued underneath menus and first install could unexpectedly reload mid-game. Captured picker and playground on Chromium before changes.
+- Rebuilt the koala and jaguar with articulated legs, planted paws, individual coats, and separate climbing, paddling, landing and pouncing poses. Replaced the old airborne double-jump and glide. Added a nine-ring bridge race with per-animal times.
+- Reworked the landscape, lake reflections, cloud light, landmarks, gum trees, bridges, road traffic, balloons and swans. Added a sky-ring course over town and a camera-local passenger cabin and cockpit with a moving yoke and live instruments.
+- The airport supports a continuous landing, taxi and departure circuit, photos, boarding, manual flight, optional steering guidance and an assisted return. Checked 120 return paths and 360 manual deviations followed by guided recovery.
+- Checked both animals at 20 and 60 fps for planted paws and three vehicles against road and bridge geometry. Inspected desktop, tablet and phone views. Verified that the service worker loads the saved explorer and a complete flight offline while preserving unrelated caches.
+- Tested the cabin walk, take-off, six rings, camera change and landing in real time in WebKit. Checked touch controls in six emulated phone and tablet layouts. Fixed bright foliage artefacts and a landscape hint that covered the animal.
+- A failed save now warns the player. A broken bundle download leaves the previous game playable offline. The browser suite exercises both failure paths along with upgrades from the original five-badge save.

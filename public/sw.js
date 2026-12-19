@@ -1,50 +1,61 @@
-const CACHE = "canberra-animal-adventure-v2";
-const SCOPE = new URL(self.registration.scope);
-const ASSETS = ["./", "./index.html", "./manifest.webmanifest", "./icon.svg"].map((path) => new URL(path, SCOPE).toString());
+const PREFIX = "canberra-animal-adventure-";
+const CACHE = PREFIX + "v3";
+const scope = self.registration.scope;
+const index = new URL("index.html", scope).href;
 
+// A failed update must leave the previous playable HTML and its bundle intact.
+async function cachePage(cache, response) {
+  const html = await response.clone().text();
+  const files = [...html.matchAll(/(?:src|href)="([^"]+\.(?:css|js))"/g)].map((match) => new URL(match[1], scope).href);
+  if (!files.some((file) => file.endsWith(".js"))) throw new Error("Missing game bundle");
+  const missing = [];
+  for (const url of files) {
+    if (!await cache.match(url, { ignoreVary: true })) missing.push(url);
+  }
+  if (missing.length) await cache.addAll(missing);
+  await cache.put(index, response.clone());
+}
+
+// Cache the current Vite bundle together with its HTML, including on a first visit.
 self.addEventListener("install", (event) => {
-  event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(ASSETS)));
-  self.skipWaiting();
+  event.waitUntil((async () => {
+    const cache = await caches.open(CACHE);
+    const response = await fetch(index, { cache: "reload" });
+    if (!response.ok) throw new Error("Could not download game");
+    await cache.addAll(["manifest.webmanifest", "icon.svg", "icon-512.png", "fonts/lilita.woff2", "fonts/fredoka.woff2"]
+      .map((file) => new URL(file, scope).href));
+    await cachePage(cache, response);
+    await self.skipWaiting();
+  })());
 });
 
 self.addEventListener("activate", (event) => {
-  event.waitUntil(
-    caches
-      .keys()
-      .then((keys) => Promise.all(keys.filter((key) => key !== CACHE).map((key) => caches.delete(key))))
-      .then(() => self.clients.claim()),
-  );
+  event.waitUntil((async () => {
+    const keys = await caches.keys();
+    await Promise.all(keys.filter((key) => key.startsWith(PREFIX) && key !== CACHE).map((key) => caches.delete(key)));
+    await self.clients.claim();
+  })());
 });
 
 self.addEventListener("fetch", (event) => {
-  if (event.request.method !== "GET") return;
-  if (event.request.mode === "navigate" || event.request.destination === "document") {
-    event.respondWith(networkFirst(event.request));
-    return;
-  }
-  event.respondWith(
-    caches.match(event.request).then((cached) => {
-      return (
-        cached ||
-        fetch(event.request).then((response) => {
-          if (!response.ok) return response;
-          const copy = response.clone();
-          caches.open(CACHE).then((cache) => cache.put(event.request, copy));
-          return response;
-        })
-      );
-    }),
-  );
+  const request = event.request;
+  if (request.method !== "GET" || !request.url.startsWith(scope)) return;
+  event.respondWith((async () => {
+    const cache = await caches.open(CACHE);
+    const navigation = request.mode === "navigate";
+    if (!navigation) {
+      // Precache and module requests can send different Origin headers for the same static file.
+      const cached = await cache.match(request, { ignoreVary: true });
+      if (cached) return cached;
+    }
+    try {
+      const response = await fetch(request);
+      if (response.ok && navigation) await cachePage(cache, response);
+      else if (response.ok) await cache.put(request, response.clone()).catch(() => {});
+      if (response.ok || !navigation) return response;
+    } catch {
+      // An offline launch uses the most recent good index and its hashed bundle.
+    }
+    return (await cache.match(navigation ? index : request, { ignoreVary: true })) || Response.error();
+  })());
 });
-
-function networkFirst(request) {
-  return fetch(request)
-    .then((response) => {
-      if (response.ok) {
-        const copy = response.clone();
-        caches.open(CACHE).then((cache) => cache.put(request, copy));
-      }
-      return response;
-    })
-    .catch(() => caches.match(request).then((cached) => cached || caches.match(new URL("./index.html", SCOPE).toString())));
-}

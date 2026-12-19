@@ -12,23 +12,25 @@ export class InputController {
   private joystickCenter = { x: 0, y: 0 };
   private keyboardVector = { x: 0, y: 0 };
   private joystickVector = { x: 0, y: 0 };
-  private characterDragVector = { x: 0, y: 0 };
+  private dragVector = { x: 0, y: 0 };
   private smoothedVector = { x: 0, y: 0 };
   private lastKeyboardAt = 0;
   private lastTouchAt = 0;
-  private lastCharacterDragAt = 0;
+  private lastDragAt = 0;
 
   private readonly deadzone = 0.14;
   private readonly joystickRadius = 44;
   private readonly inputSmoothing = 16;
-  private readonly lateralSensitivity = 0.72;
+  private knob?: HTMLElement;
 
   constructor(private root: HTMLElement) {
+    window.addEventListener("blur", this.resetMovement);
     window.addEventListener("keydown", this.onKeyDown);
     window.addEventListener("keyup", this.onKeyUp);
   }
 
   bindTouch(joystick: HTMLElement, knob: HTMLElement, jump: HTMLElement, dash: HTMLElement) {
+    this.knob = knob;
     joystick.addEventListener("pointerdown", (event) => {
       this.joystickPointer = event.pointerId;
       joystick.setPointerCapture(event.pointerId);
@@ -50,6 +52,7 @@ export class InputController {
     };
     joystick.addEventListener("pointerup", endStick);
     joystick.addEventListener("pointercancel", endStick);
+    joystick.addEventListener("lostpointercapture", endStick);
 
     this.bindActionButton(jump, () => (this.state.jumpPressed = true));
     this.bindActionButton(dash, () => (this.state.dashPressed = true));
@@ -70,12 +73,11 @@ export class InputController {
       this.smoothedVector.x = 0;
       this.smoothedVector.y = 0;
     }
-    this.state.moveX = this.smoothedVector.x * this.lateralSensitivity;
+    this.state.moveX = this.smoothedVector.x;
     this.state.moveY = this.smoothedVector.y;
 
-    if (this.keys.has("Space")) this.state.jumpPressed = true;
-    if (this.keys.has("ShiftLeft") || this.keys.has("ShiftRight")) this.state.dashPressed = true;
-    return { ...this.state };
+
+    return this.state;
   }
 
   consumeButtons() {
@@ -83,27 +85,33 @@ export class InputController {
     this.state.dashPressed = false;
   }
 
-  setCharacterDragVector(x: number, y: number) {
-    this.characterDragVector = this.applyDeadzone(x, y);
-    this.lastCharacterDragAt = performance.now();
+  setDragVector(x: number, y: number) {
+    this.dragVector = this.applyDeadzone(x, y);
+    this.lastDragAt = performance.now();
   }
 
-  clearCharacterDrag() {
-    this.characterDragVector = { x: 0, y: 0 };
-    this.lastCharacterDragAt = performance.now();
+  clearDrag() {
+    this.dragVector = { x: 0, y: 0 };
+    this.lastDragAt = performance.now();
   }
 
-  resetMovement() {
+  get orbit() {
+    return Number(this.keys.has("KeyE")) - Number(this.keys.has("KeyQ"));
+  }
+
+  resetMovement = () => {
+    if (this.knob) this.knob.style.transform = "translate(-50%, -50%)";
     this.keys.clear();
     this.joystickPointer = null;
     this.keyboardVector = { x: 0, y: 0 };
     this.joystickVector = { x: 0, y: 0 };
-    this.characterDragVector = { x: 0, y: 0 };
+    this.dragVector = { x: 0, y: 0 };
     this.smoothedVector = { x: 0, y: 0 };
     this.state = { moveX: 0, moveY: 0, jumpPressed: false, dashPressed: false };
-  }
+  };
 
   destroy() {
+    window.removeEventListener("blur", this.resetMovement);
     window.removeEventListener("keydown", this.onKeyDown);
     window.removeEventListener("keyup", this.onKeyUp);
   }
@@ -130,10 +138,17 @@ export class InputController {
       button.setPointerCapture(event.pointerId);
       trigger(event);
     });
-    button.addEventListener("touchstart", trigger, { passive: false });
+    button.addEventListener("click", (event) => { if (event.detail === 0) trigger(event); });
   }
 
   private onKeyDown = (event: KeyboardEvent) => {
+    if (event.defaultPrevented || event.altKey || event.metaKey || event.ctrlKey || document.querySelector("dialog[open]")) return;
+    if (event.code === "Space") {
+      if (event.target instanceof HTMLButtonElement && event.target.matches(":focus-visible")) return;
+      event.preventDefault();
+      if (!event.repeat) this.state.jumpPressed = true;
+    }
+    if (!event.repeat && (event.code === "ShiftLeft" || event.code === "ShiftRight")) this.state.dashPressed = true;
     this.keys.add(event.code);
     this.lastKeyboardAt = performance.now();
   };
@@ -146,9 +161,9 @@ export class InputController {
   private getActiveMoveVector() {
     const hasKeyboard = Math.hypot(this.keyboardVector.x, this.keyboardVector.y) > 0;
     const hasJoystick = this.joystickPointer !== null || Math.hypot(this.joystickVector.x, this.joystickVector.y) > 0;
-    const hasCharacterDrag = Math.hypot(this.characterDragVector.x, this.characterDragVector.y) > 0;
-    if (hasCharacterDrag && (!hasJoystick || this.lastCharacterDragAt >= this.lastTouchAt) && (!hasKeyboard || this.lastCharacterDragAt >= this.lastKeyboardAt)) {
-      return this.characterDragVector;
+    const hasDrag = Math.hypot(this.dragVector.x, this.dragVector.y) > 0;
+    if (hasDrag && (!hasJoystick || this.lastDragAt >= this.lastTouchAt) && (!hasKeyboard || this.lastDragAt >= this.lastKeyboardAt)) {
+      return this.dragVector;
     }
     if (hasJoystick && (!hasKeyboard || this.lastTouchAt >= this.lastKeyboardAt)) return this.joystickVector;
     if (hasKeyboard) return this.keyboardVector;

@@ -1,10 +1,19 @@
 import { defineConfig, devices } from "@playwright/test";
 
+const baseURL = process.env.BASE_URL ?? "http://127.0.0.1:4175/";
+
 export default defineConfig({
   testDir: "./tests",
-  timeout: 35_000,
+  // Two software WebGL contexts competing for the same GPU make timing tests flaky.
+  workers: 1,
+  timeout: 120_000,
+  webServer: process.env.BASE_URL ? undefined : {
+    command: "npm run build && node_modules/.bin/vite preview --host 127.0.0.1 --port 4175 --strictPort",
+    url: baseURL,
+  },
   use: {
-    baseURL: "http://127.0.0.1:4173",
+    baseURL,
+    launchOptions: { args: ["--enable-unsafe-swiftshader"] },
     trace: "retain-on-failure",
     screenshot: "only-on-failure",
   },
