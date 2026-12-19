@@ -48,7 +48,7 @@ export class GameApp {
   private respawnTimers = new Map<string, number>();
   private drag: { id: number; steer: boolean; x: number; y: number } | null = null;
   private snapCamera = true;
-  private cameraDistance = 7.45;
+  private cameraDistance = 6.6;
   private climb: { tree: TreeObstacle; phase: "approach" | "up" | "rest" | "down"; yaw: number } | null = null;
   private harvested = new Map<TreeObstacle, number>();
   private nextTurn: number | null = null;
@@ -64,10 +64,11 @@ export class GameApp {
   get nearbyTree() {
     const player = this.state.player;
     if (player?.animal !== "koala" || !player.grounded || this.state.race) return;
-    let distance = 3.1;
+    let distance = 2.25;
     let nearest: TreeObstacle | undefined;
+    const limit = this.state.town.walkRadius - 1;
     for (const tree of this.world.treeObstacles) {
-      if (tree.climbHeight < 1.55 || Math.hypot(tree.x, tree.z) > 56) continue;
+      if (tree.climbHeight < 1.55 || Math.hypot(tree.x, tree.z) > limit) continue;
       const d = Math.hypot(tree.x - player.position.x, tree.z - player.position.z);
       if (d < distance) { distance = d; nearest = tree; }
     }
@@ -348,7 +349,7 @@ export class GameApp {
   get destination() {
     const { race, player } = this.state;
     const { raceRoute } = this.state.town;
-    const objective = this.state.getObjective();
+    const objective = race ? undefined : this.state.getObjective();
     if (!player || (!objective && !race)) return null;
     const [x, z] = race ? raceRoute[race.next] : [objective!.position[0], objective!.position[2]];
     const dx = x - player.position.x, dz = z - player.position.z;
@@ -414,7 +415,7 @@ export class GameApp {
 
   private celebrateBadge(name: string) {
     const pos = this.state.player!.position;
-    this.effects.burst(pos.x, this.world.groundHeight(pos.x, pos.z) + 1.6, pos.z, "#ffcb39", 42);
+    this.effects.burst(pos.x, this.world.groundHeight(pos.x, pos.z) + 0.87, pos.z, "#ffcb39", 24, 0.075);
     this.sound.chime(523, 659, 784, 1047);
     const complete = this.state.badgeCount() === this.state.town.landmarks.length;
     this.events.onReward(complete ? "Golden scarf!" : name, complete ? "All six badges collected" : "New badge!");
@@ -428,6 +429,7 @@ export class GameApp {
   private climbTree(dt: number, release: boolean) {
     const climb = this.climb!;
     const { tree, yaw } = climb;
+    const scale = this.state.animalDefinition.scale;
     const p = this.state.player!;
     const pos = p.position, v = p.velocity;
     const dirX = Math.sin(yaw), dirZ = -Math.cos(yaw);
@@ -435,7 +437,7 @@ export class GameApp {
     p.heading = Math.PI - yaw;
     p.dashTimer = 0;
     if (climb.phase === "approach") {
-      const distance = Math.hypot(tree.x - pos.x, tree.z - pos.z) - tree.trunkRadius - 0.55;
+      const distance = Math.hypot(tree.x - pos.x, tree.z - pos.z) - tree.trunkRadius - 0.55 * scale;
       const speed = Math.min(4.5, distance / dt);
       v.x = dirX * speed;
       v.z = dirZ * speed;
@@ -447,7 +449,7 @@ export class GameApp {
     p.grounded = false;
     v.x = v.z = 0;
     v.y = climb.phase === "up" ? 1.85 : climb.phase === "down" ? -2.4 : 0;
-    const perch = Math.max(0.85, tree.climbHeight - 0.64);
+    const perch = Math.max(0.85, tree.climbHeight - 0.64 * scale);
     pos.y = clamp(pos.y + v.y * dt, 0, perch);
     if (climb.phase === "up" && pos.y === perch) {
       climb.phase = "rest";
@@ -455,7 +457,7 @@ export class GameApp {
         this.harvested.set(tree, this.elapsed + 25);
         this.state.save.gumleafScore += 3;
         this.state.persist();
-        this.effects.burst(pos.x, this.world.groundHeight(pos.x, pos.z) + pos.y + 1.3, pos.z, "#a8de55", 14);
+        this.effects.burst(pos.x, this.world.groundHeight(pos.x, pos.z) + pos.y + 1.3 * scale, pos.z, "#a8de55", 14);
         this.sound.chime(659, 784, 988);
         this.events.onReward("Treetop snack!", "+3 gumleaves");
       }
@@ -515,7 +517,10 @@ export class GameApp {
       player.heading += Math.atan2(Math.sin(diff), Math.cos(diff)) * (1 - Math.exp(-dt * (inWater ? 7 : 13)));
     }
     const sprint = player.dashTimer > 0;
-    const speed = (sprint ? animal.dash : animal.speed) * (inWater && player.grounded ? (feline ? 0.65 : 0.57) : 1);
+    // Walk in body lengths. Timed races retain their original speeds so old bests stay beatable.
+    const stride = this.state.race ? 1 : animal.scale;
+    const speed = (sprint ? animal.dash * Math.sqrt(stride) : animal.speed * stride)
+      * (inWater && player.grounded ? (feline ? 0.65 : 0.57) : 1);
     if (player.grounded) {
       const power = player.crouch > 0 ? 0.13 : sprint ? 1 : Math.hypot(x, z);
       const strength = inWater ? 6 : 14;
@@ -525,10 +530,10 @@ export class GameApp {
       if (player.crouch > 0) {
         player.crouch = Math.max(0, player.crouch - dt);
         if (player.crouch === 0) {
-          const launch = feline ? (sprint ? 15 : 10.2) : moving ? 6 : 2.6;
+          const launch = (feline ? (sprint ? 15 : 10.2) : moving ? 6 : 2.6) * Math.sqrt(stride);
           v.x = Math.sin(player.heading) * launch;
           v.z = Math.cos(player.heading) * launch;
-          v.y = feline ? 7.6 : 5.25;
+          v.y = (feline ? 7.6 : 5.25) * Math.sqrt(stride);
           player.grounded = false;
         }
       }
@@ -542,10 +547,10 @@ export class GameApp {
     pos.y += v.y * dt;
     pos.z += v.z * dt;
     this.resolveWorldCollisions();
-    const radius = Math.hypot(pos.x, pos.z);
-    if (radius > 57) {
-      pos.x *= 57 / radius;
-      pos.z *= 57 / radius;
+    const radius = Math.hypot(pos.x, pos.z), limit = this.state.town.walkRadius;
+    if (radius > limit) {
+      pos.x *= limit / radius;
+      pos.z *= limit / radius;
     }
     // Stay on the public side of the airport rail, away from jet traffic.
     if (pos.x > 44 && pos.z > -43 && pos.z < 32) pos.x = 44;
@@ -562,7 +567,7 @@ export class GameApp {
     }
     const pace = Math.hypot(v.x, v.z);
     if (pace > 1 && player.grounded && this.elapsed > this.trailTime) {
-      this.trailTime = this.elapsed + (waterNow ? 0.29 : clamp(1.35 / pace, 0.13, 0.37));
+      this.trailTime = this.elapsed + (waterNow ? 0.29 : clamp(1.35 * animal.scale / pace, 0.13, 0.37));
       this.sound.footfall(waterNow, false);
       if (waterNow || sprint) this.effects.burst(pos.x, ground + 0.18, pos.z, waterNow ? "#b8faff" : dust, waterNow ? 5 : 2, 0.053);
     }
@@ -571,8 +576,11 @@ export class GameApp {
     const collected = this.state.collectNearbyItem();
     if (collected) {
       this.respawnTimers.set(collected.id, this.elapsed + 12);
-      this.effects.burst(pos.x, ground + 1.2, pos.z, "#a2ed50", 12);
-      this.sound.chime(784, 988);
+      this.effects.burst(pos.x, ground + 0.72, pos.z, "#a2ed50", 12, 0.08);
+      if (collected.completedHunt) {
+        this.sound.chime(659, 784, 988, 1319);
+        this.events.onReward("Leaf hunt complete!", this.state.town.name + " · All " + this.state.town.items.length + " found");
+      } else this.sound.chime(784, 988);
     }
     const race = this.state.race;
     if (race) {
@@ -653,7 +661,7 @@ export class GameApp {
       this.focus.y += (height - this.focus.y) * mix;
       this.focus.z += (pos.z - this.focus.z) * mix;
       const dx = -Math.sin(this.yaw), dz = Math.cos(this.yaw);
-      let distance = this.climb ? 5.4 : 7.45;
+      let distance = this.climb ? 3.8 : 6.6;
       // Pull in when a building would hide the player.
       for (const obstacle of this.world.colliders) {
         const x = obstacle.center[0] - this.focus.x, z = obstacle.center[1] - this.focus.z;
@@ -664,20 +672,31 @@ export class GameApp {
           distance = Math.min(distance, Math.max(1.25, depth - near - 0.4));
         }
       }
+      // Keep the sightline below branches on a jump. Pulling the camera
+      // towards a nearby trunk alone can put it inside the crown.
+      const eye = this.focus.y + 0.65;
+      let maxSlope = Infinity;
       for (const tree of this.world.treeObstacles) {
         const x = tree.x - this.focus.x, z = tree.z - this.focus.z;
         const depth = dx * x + dz * z;
-        if (depth < 0.25 || depth > distance + tree.radius || tree === this.climb?.tree) continue;
+        if (depth < 0.1 || depth > distance + tree.radius || tree === this.climb?.tree) continue;
         const side = Math.abs(dz * x - dx * z);
-        const above = this.focus.y + 1.3 + 2.45 * depth / distance;
-        const width = above > tree.minY + this.world.groundHeight(tree.x, tree.z) ? tree.radius * 0.86 : tree.trunkRadius + 0.55;
-        if (side < width) distance = Math.min(distance, Math.max(2.5, depth - Math.sqrt(width * width - side * side)));
+        if (side >= tree.radius) continue;
+        const clearance = this.world.groundHeight(tree.x, tree.z) + tree.minY - 0.28 - eye;
+        const width = clearance > 0.4 ? tree.trunkRadius + 0.24 : tree.radius;
+        if (side < width) distance = Math.min(distance, Math.max(1.25, depth - Math.sqrt(width * width - side * side)));
+        if (clearance > 0.4) {
+          const far = depth + Math.sqrt(tree.radius * tree.radius - side * side);
+          maxSlope = Math.min(maxSlope, clearance / Math.min(distance, far));
+        }
       }
       this.cameraDistance = this.snapCamera ? distance : damp(this.cameraDistance, distance, this.cameraDistance > distance ? 16 : 5, dt);
       distance = this.cameraDistance;
-      cam.position.set(this.focus.x + dx * distance, this.focus.y + (this.climb ? 2.86 : 3.75 + (7.45 - distance) * 0.32), this.focus.z + dz * distance);
+      const rise = this.climb ? 2.21 : 2.86 + (6.6 - distance) * 0.32;
+      const cameraY = Math.min(this.focus.y + rise, eye + distance * maxSlope);
+      cam.position.set(this.focus.x + dx * distance, this.snapCamera ? cameraY : damp(cam.position.y, cameraY, 16, dt), this.focus.z + dz * distance);
       cam.position.y = Math.max(cam.position.y, this.world.groundHeight(cam.position.x, cam.position.z) + 1.25);
-      cam.lookAt(this.focus.x, this.focus.y + 2.02, this.focus.z);
+      cam.lookAt(this.focus.x, this.focus.y + (this.climb ? 1.29 : 0.65 + distance * 0.132), this.focus.z);
     }
     if (cam.fov !== fov) {
       cam.fov = fov;
@@ -690,10 +709,11 @@ export class GameApp {
     const player = this.state.player;
     const time = this.elapsed;
     this.world.update?.(time, !!this.flight, this.mode === "play" ? player?.position : undefined);
-    for (const { id } of animals) {
+    for (const { id, scale } of animals) {
       const rig = this.rigs[id];
       rig.root.visible = this.mode === "choose" || (this.mode === "play" && player?.animal === id);
       if (!rig.root.visible) continue;
+      rig.root.scale.setScalar(this.mode === "choose" ? 1 : scale);
       rig.setGoldenScarf(this.state.save.cosmetics.includes("golden-scarf"));
       if (this.mode === "choose") {
         rig.update(time + (id === "koala" ? 0 : 2.4), 0, false);
@@ -701,11 +721,11 @@ export class GameApp {
         const { x, y, z } = player.position;
         const swimming = this.swimming;
         const climbing = !!this.climb && this.climb.phase !== "approach";
-        this.immersion = damp(this.immersion, swimming ? 1.05 : 0, 10, dt);
+        this.immersion = damp(this.immersion, swimming ? 1.05 * scale : 0, 10, dt);
         rig.root.position.set(x, y + this.world.groundHeight(x, z) - this.immersion, z);
         rig.root.rotation.y = player.heading;
         const v = player.velocity;
-        rig.update(time, climbing ? Math.abs(v.y) : Math.hypot(v.x, v.z), !player.grounded && !climbing, {
+        rig.update(time, (climbing ? Math.abs(v.y) : Math.hypot(v.x, v.z)) / scale, !player.grounded && !climbing, {
           climbing, swimming, crouching: player.crouch > 0, verticalVelocity: v.y,
         });
       }
@@ -721,7 +741,7 @@ export class GameApp {
       beacon.scale.setScalar(1 + Math.sin(time * 2.6) * 0.08);
       beacon.rotation.y = time;
     });
-    this.world.collectiblePivots.forEach(({ id, pivot }, index) => {
+    this.world.collectiblePivots.forEach(({ id, pivot, ring }, index) => {
       const respawn = this.respawnTimers.get(id);
       if (respawn && time >= respawn && player && Math.hypot(player.position.x - pivot.position.x, player.position.z - pivot.position.z) > 3) {
         this.respawnTimers.delete(id);
@@ -729,8 +749,9 @@ export class GameApp {
       }
       pivot.visible = this.mode === "play" && !this.respawnTimers.has(id);
       if (!pivot.visible) return;
+      ring.visible = !this.state.save.foundLeaves.includes(id);
       pivot.rotation.y = time * 1.65 + index;
-      pivot.position.y = pivot.userData.ground + 1.03 + Math.sin(time * 2.4 + index) * 0.14;
+      pivot.position.y = pivot.userData.ground + 0.72 + Math.sin(time * 2.4 + index) * 0.1;
     });
     const aircraft = this.airport.aircraft.position;
     const distance = aircraft.distanceTo(this.camera.position);
@@ -773,7 +794,7 @@ export class GameApp {
   getPlayerScreenPosition() {
     const rect = this.canvasElement.getBoundingClientRect();
     const pos = this.state.player?.position;
-    const projected = pos ? new THREE.Vector3(pos.x, pos.y + this.world.groundHeight(pos.x, pos.z) + 1.05, pos.z).project(this.camera) : new THREE.Vector3();
+    const projected = pos ? new THREE.Vector3(pos.x, pos.y + this.world.groundHeight(pos.x, pos.z) + 1.05 * this.state.animalDefinition.scale - this.immersion, pos.z).project(this.camera) : new THREE.Vector3();
     return { x: rect.left + (projected.x + 1) * 0.5 * rect.width, y: rect.top + (1 - projected.y) * 0.5 * rect.height };
   }
 
@@ -784,11 +805,12 @@ export class GameApp {
   private resolveWorldCollisions() {
     const player = this.state.player;
     if (!player) return;
-    const playerRadius = player.animal === "jaguar" ? 0.92 : 0.78;
+    const scale = this.state.animalDefinition.scale;
+    const playerRadius = (player.animal === "jaguar" ? 0.92 : 0.78) * scale;
 
     for (const tree of this.world.treeObstacles) {
       const dx = player.position.x - tree.x, dz = player.position.z - tree.z;
-      const radius = tree.trunkRadius + (player.animal === "koala" ? 0.55 : 0.68);
+      const radius = tree.trunkRadius + (player.animal === "koala" ? 0.55 : 0.68) * scale;
       if (Math.abs(dx) > radius || Math.abs(dz) > radius) continue;
       const length = Math.hypot(dx, dz);
       if (length >= radius) continue;

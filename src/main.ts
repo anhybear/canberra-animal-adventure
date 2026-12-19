@@ -67,6 +67,7 @@ window.render_game_to_text = () => {
       badges: game.state.save.unlockedLandmarks,
       goldenScarf: game.state.save.cosmetics.includes("golden-scarf"),
       gumleaves: game.state.save.gumleafScore,
+      uniqueLeaves: game.state.leafCount(),
       flights: game.state.save.flights, skyRings: game.state.save.skyRings,
       remainingGumleaves,
     },

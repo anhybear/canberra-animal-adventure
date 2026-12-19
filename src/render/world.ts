@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { collectibles, landmarks, type CollectibleDefinition } from "../assets/manifest";
 
-export interface CollectibleObject { id: string; pivot: THREE.Object3D }
+export interface CollectibleObject { id: string; pivot: THREE.Object3D; ring: THREE.Mesh }
 export type Collider =
   | { kind: "box"; id: string; center: [number, number]; halfSize: [number, number] }
   | { kind: "circle"; id: string; center: [number, number]; radius: number };
@@ -38,10 +38,15 @@ const shorePoints = [
   [-21, 6.2], [-31, 4.6], [-37, 2.8],
 ];
 const shoreline = new THREE.CatmullRomCurve3(shorePoints.map(([x, z]) => new THREE.Vector3(x, 0, z)), true, "catmullrom", 0.35).getPoints(160);
+const island = { x: 18.8, z: 0.55, radius: 2.05, shore: 6.35, width: 1.55 };
+function onCarillonIsland(x: number, z: number) {
+  return Math.abs(x - island.x) < island.radius && (Math.hypot(x - island.x, z - island.z) < island.radius ||
+    Math.abs(x - island.x) < island.width / 2 && z > island.z && z < island.shore);
+}
 
 /** The same shoreline drives the mesh and splashes; bridge decks stay dry. */
 export function isLake(x: number, z: number): boolean {
-  if (Math.abs(z) > 7 || Math.abs(x) > 40) return false;
+  if (Math.abs(z) > 7 || Math.abs(x) > 40 || onCarillonIsland(x, z)) return false;
   if ([0, -25, 28].some((bridgeX) => Math.abs(x - bridgeX) < (bridgeX === 0 ? 2.25 : 1.65))) return false;
   let inside = false;
   for (let i = 0, j = shoreline.length - 1; i < shoreline.length; j = i++) {
@@ -52,6 +57,7 @@ export function isLake(x: number, z: number): boolean {
 }
 
 export function groundHeight(x: number, z: number): number {
+  if (onCarillonIsland(x, z)) return 0.185;
   if (Math.abs(z) < 7.1 && [0, 28].some((bx) => Math.abs(x - bx) < (bx === 0 ? 2.2 : 1.6))) return 0.185;
   if (z > -6 && z < 7.1 && Math.abs(x + 25) < 1.6) return 0.185;
   if (Math.abs(x - 28) < 1.6 && Math.abs(z) >= 7.1 && Math.abs(z) < 8.7) return THREE.MathUtils.lerp(0.185, 0.055, (Math.abs(z) - 7.1) / 1.6);
@@ -62,7 +68,9 @@ function terrainHeight(x: number, z: number) {
   const radius = Math.hypot(x, z);
   if (radius <= 94) return -0.06;
   const fade = THREE.MathUtils.smoothstep(radius, 94, 147);
-  const ridge = 21 + Math.sin(x * 0.022 + z * 0.013) * 10 + Math.sin(z * 0.033 - x * 0.017) * 7 + Math.sin(x * 0.085) * Math.cos(z * 0.061) * 3;
+  const ridge = 19 + Math.sin(x * 0.022 + z * 0.013) * 8 + Math.sin(z * 0.033 - x * 0.017) * 6
+    + Math.sin(x * 0.085) * Math.cos(z * 0.061) * 3.9
+    + Math.sin(z * .114 + x * .13) * 1.7 + Math.cos(z * .227 - x * .079);
   const runwayClearance = Math.max(THREE.MathUtils.smoothstep(Math.abs(x - 53), 10, 27), THREE.MathUtils.smoothstep(radius, 110, 145));
   return Math.max(0, ridge) * fade * runwayClearance - 0.06;
 }
@@ -146,10 +154,10 @@ export class Scenery {
   box(material: THREE.Material, position: V3, size: V3, rotation: V3 = [0, 0, 0]) { this.add(cube, material, position, size, rotation); }
   sphere(material: THREE.Material, position: V3, size: V3) { this.add(sphere, material, position, size); }
   cylinder(material: THREE.Material, position: V3, radius: number, height: number, rotation: V3 = [0, 0, 0]) { this.add(cylinder, material, position, [radius, height, radius], rotation); }
-  beam(material: THREE.Material, from: V3, to: V3, radius: number) {
+  beam(material: THREE.Material, from: V3, to: V3, radius: number, profile = branch) {
     const a = new THREE.Vector3(...from), b = new THREE.Vector3(...to), direction = b.clone().sub(a);
     const rotation = new THREE.Euler().setFromQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), direction.clone().normalize()));
-    this.add(branch, material, a.add(b).multiplyScalar(0.5).toArray() as V3, [radius, direction.length(), radius], [rotation.x, rotation.y, rotation.z]);
+    this.add(profile, material, a.add(b).multiplyScalar(0.5).toArray() as V3, [radius, direction.length(), radius], [rotation.x, rotation.y, rotation.z]);
   }
   finish(root: THREE.Group, shadows = true) {
     for (const { material, geometries } of this.pieces.values()) {
@@ -164,8 +172,8 @@ export class Scenery {
 }
 const cube = new THREE.BoxGeometry(1, 1, 1);
 const sphere = new THREE.SphereGeometry(1, 10, 7);
-const canopy = new THREE.SphereGeometry(1, 10, 7);
-const distantCanopy = new THREE.SphereGeometry(1, 7, 5);
+const canopy = new THREE.SphereGeometry(1, 8, 5);
+const distantCanopy = new THREE.SphereGeometry(1, 6, 4);
 const hillsideCanopy = new THREE.SphereGeometry(1, 6, 4);
 const canopyPositions = canopy.getAttribute("position");
 for (let i = 0; i < canopyPositions.count; i++) {
@@ -228,22 +236,25 @@ export function createWorld(): WorldBuild {
   const water = addLake(root, staticWorld, palette, waterMap);
   addPaths(staticWorld, palette);
   addBridges(staticWorld, palette);
+  addCarillon(staticWorld, palette);
   addLandmarks(root, staticWorld, palette, landmarkBeacons, treeObstacles, wind);
   addLandscape(root, palette, treeObstacles);
   addParkDetails(staticWorld, palette);
   addHorizon(root, palette, treeObstacles);
   staticWorld.finish(root);
   const life = addLakeLife(root, palette);
+  let lastLakeTime = -1;
   const balloons = addBalloons(root, palette);
   const updateTraffic = addTraffic(root);
   return {
     root, ground, water, landmarkBeacons, treeObstacles, balloons, asphaltMap,
     colliders: [
-      { kind: "box", id: "parliament-building", center: [0, -28], halfSize: [4.7, 3.35] },
+      { kind: "box", id: "parliament-building", center: [0, -28], halfSize: [9.64, 3.35] },
       { kind: "circle", id: "questacon-building", center: [-24, -10], radius: 3.25 },
       { kind: "box", id: "memorial-building", center: [0, 29], halfSize: [3.9, 2.55] },
       { kind: "circle", id: "telstra-tower", center: [30, 20], radius: 2.3 },
       { kind: "circle", id: "arboretum-dome", center: [-32, 22], radius: 2.15 },
+      { kind: "circle", id: "carillon", center: [island.x, island.z], radius: 0.75 },
     ],
     update(elapsed, aerial = false, player) {
       updateTraffic(elapsed, player);
@@ -254,15 +265,31 @@ export function createWorld(): WorldBuild {
         balloon.position.x = balloon.userData.x + Math.sin(elapsed * 0.045 + i) * 1.5;
         balloon.rotation.z = Math.sin(elapsed * 0.18 + i) * 0.025;
       });
+      const dt = lastLakeTime < 0 ? 10 : Math.max(0, elapsed - lastLakeTime);
+      lastLakeTime = elapsed;
       for (let i = 0; i < life.length; i++) {
         const item = life[i];
         item.position.y = (i < 2 ? 0.14 : i < 4 ? 0.125 : 0.095) + Math.sin(elapsed * 1.2 + i * 1.9) * 0.02;
         item.rotation.z = Math.sin(elapsed * 0.8 + i) * 0.025;
         if (i > 1) {
-          item.position.x = item.userData.x + Math.sin(elapsed * 0.09 + i) * 1.8;
-          item.position.z = item.userData.z + Math.cos(elapsed * 0.09 + i) * 0.55;
           const phase = elapsed * 0.09 + i;
-          item.rotation.y = Math.atan2(-1.8 * Math.cos(phase), 0.55 * Math.sin(phase));
+          let x = item.userData.x + Math.sin(phase) * 1.8;
+          let z = item.userData.z + Math.cos(phase) * 0.55;
+          // Give a swimmer some room, then glide back towards the family.
+          if (player) {
+            const dx = item.position.x - player.x, dz = item.position.z - player.z;
+            const d = Math.hypot(dx, dz);
+            if (d < 2) {
+              const turn = (2 - d) / Math.max(d, 0.01);
+              x += dx * turn;
+              z = Math.min(4.25, z + dz * turn);
+            }
+          }
+          const heading = Math.atan2(item.position.x - x, item.position.z - z);
+          const angle = heading - item.rotation.y;
+          item.rotation.y += Math.atan2(Math.sin(angle), Math.cos(angle)) * (1 - Math.exp(-5 * dt));
+          item.position.x = THREE.MathUtils.damp(item.position.x, x, 4, dt);
+          item.position.z = THREE.MathUtils.damp(item.position.z, z, 4, dt);
           if (item.userData.wake) item.userData.wake.position.y = (0.075 - item.position.y) / item.scale.y;
         }
       }
@@ -304,6 +331,7 @@ function addLake(root: THREE.Group, batch: Scenery, p: Palette, normal: THREE.Te
     const point = shoreline[i];
     if ([0, -25, 28].some((x) => Math.abs(point.x - x) < 3)) continue;
     const x = point.x * 1.025, z = point.z * 1.045;
+    if (Math.abs(x - island.x) < 1.4 && z > 0) continue;
     if (i % 9 === 0) batch.sphere(p.rock, [x, 0.13, z], [0.35 + rand() * 0.3, 0.2, 0.22 + rand() * 0.3]);
     if (i % 6 === 0) for (let j = 0; j < 6; j++) {
       const reedX = x + (rand() - 0.5) * 0.9, reedZ = z + (rand() - 0.5) * 0.6, height = 0.35 + rand() * 0.6;
@@ -404,91 +432,498 @@ function addBridges(batch: Scenery, p: Palette) {
 
 }
 
+// True vertical sides and flared rims for architecture. Scenery.cylinder tapers like a tree trunk.
+function drum(batch: Scenery, mat: THREE.Material, centre: V3, height: number, bottom: number, top = bottom) {
+  const geometry = new THREE.CylinderGeometry(top, bottom, height, bottom < 1.5 ? 20 : 24);
+  batch.add(geometry, mat, centre);
+  geometry.dispose();
+}
+
+function addCarillon(batch: Scenery, p: Palette) {
+  const { x, z, radius, width, shore } = island;
+  drum(batch, p.stone, [x, 0.06, z], 0.2, radius + 0.12, radius);
+  drum(batch, p.path, [x, 0.17, z], 0.03, radius);
+  const start = z + radius - 0.2;
+  batch.box(p.curb, [x, 0.13, (start + shore) / 2], [width, 0.11, shore - start]);
+  for (const side of [-1, 1]) {
+    const edge = x + side * (width / 2 - 0.025);
+    for (const h of [0.34, 0.52]) batch.box(p.dark, [edge, h, (start + shore) / 2], [0.026, 0.027, shore - start]);
+    for (let i = 0; i <= 6; i++) batch.box(p.dark, [edge, 0.34, start + (shore - start) * i / 6], [0.033, 0.38, 0.033]);
+  }
+  // Three separate triangular shafts frame the open belfry. Their tops
+  // slope outwards to points, leaving daylight between the piers below.
+  const pier = new THREE.CylinderGeometry(0.34, 0.34, 5.6, 3);
+  const pos = pier.getAttribute("position");
+  for (let i = 0; i < pos.count; i++) if (pos.getY(i) > 0) pos.setY(i, 2.8 + 0.93 * pos.getZ(i));
+  pier.computeVertexNormals();
+  drum(batch, p.curb, [x, 0.23, z], 0.1, 0.91);
+  for (const h of [3.35, 3.63, 4.96, 5.19]) drum(batch, p.white, [x, h, z], 0.09, 0.49);
+  drum(batch, p.glass, [x, 4.27, z], 1.78, 0.421);
+  for (let i = 0; i < 3; i++) {
+    const a = i * TAU / 3 + 0.3, sin = Math.sin(a), cos = Math.cos(a);
+    const px = x + 0.43 * sin, pz = z + 0.43 * cos;
+    batch.add(pier, p.white, [px, 3.08, pz], [1, 1, 1], [0, a, 0]);
+    const b = a + Math.PI / 3;
+    batch.box(p.dark, [px + 0.17 * Math.sin(b), 4.56, pz + 0.17 * Math.cos(b)], [0.076, 1.27, 0.012], [0, b, 0]);
+    for (const u of [-0.27, -0.16, -0.05, 0.05, 0.16, 0.27]) {
+      batch.box(p.white, [x + 0.455 * Math.sin(b) + u * Math.cos(b), 4.29, z + 0.455 * Math.cos(b) - u * Math.sin(b)], [0.035, 1.25, 0.07], [0, b, 0]);
+    }
+    for (const angle of [a + 0.74, a + 1.05, a + 1.36]) {
+      batch.sphere(p.leaf[i], [x + 1.75 * Math.sin(angle), 0.25, z + 1.75 * Math.cos(angle)], [0.29, 0.24, 0.29]);
+    }
+  }
+  pier.dispose();
+}
+
+function addParliamentHouse(batch: Scenery, p: Palette, x: number, z: number) {
+  // The grass roof rises out of four corners. Its curved cuts frame the two chambers.
+  const lawn = p.lawn.clone();
+  lawn.userData.worldUVScale = 0.42 / lawn.map!.repeat.x;
+  lawn.color.set("#afcd75");
+  const wingHeight = (u: number) => 2.02 - (u - 2.55) * 0.266;
+  batch.box(p.stone, [x, 0.72, z], [7.08, 1.55, 4.8]);
+  batch.box(p.curb, [x, 1.72, z], [5.24, 0.49, 3.4]);
+  batch.box(lawn, [x, 1.985, z], [5.24, 0.07, 3.4]);
+  for (const side of [-1, 1]) {
+    for (const end of [-1, 1]) {
+      const edge = new THREE.QuadraticBezierCurve(new THREE.Vector2(2.55, 0.22), new THREE.Vector2(2.97, 2.17), new THREE.Vector2(9.64, 2.39));
+      const outline = [...edge.getPoints(8), new THREE.Vector2(9.64, 3.3), new THREE.Vector2(3.52, 3.3)];
+      const footprint = new THREE.Shape(outline.map(v => new THREE.Vector2(side * v.x, -end * v.y)));
+      for (const mat of [p.stone, lawn]) {
+        const g = new THREE.ExtrudeGeometry(footprint, { depth: 1, bevelEnabled: false }).rotateX(-Math.PI / 2);
+        const points = g.getAttribute("position");
+        for (let i = 0; i < points.count; i++) {
+          const top = wingHeight(Math.abs(points.getX(i)));
+          points.setY(i, mat === lawn ? top - 0.075 * (1 - points.getY(i)) : points.getY(i) * top - 0.06);
+        }
+        g.computeVertexNormals();
+        batch.add(g, mat, [x, 0, z]);
+        g.dispose();
+      }
+      batch.box(p.curb, [x + side * 6.58, wingHeight(6.58), z + end * 3.3], [6.35, 0.08, 0.14], [0, 0, -side * Math.atan(0.266)]);
+      const at = (v: THREE.Vector2): V3 => [x + side * v.x, wingHeight(v.x) + 0.02, z + end * v.y];
+      for (let i = 1; i <= 8; i++) batch.beam(p.curb, at(outline[i - 1]), at(outline[i]), 0.067);
+    }
+
+    // Recessed office wings sit behind the swept retaining walls.
+    const cx = x + side * 5.88;
+    batch.box(p.white, [cx, 0.55, z], [4.82, 1.18, 3.12]);
+    for (const y of [0.42, 0.88]) batch.box(p.dark, [cx, y, z], [4.84, 0.23, 2.96]);
+    for (let i = -3; i <= 3; i++) batch.box(p.curb, [cx + side * 2.43, 0.68, z + i * 0.39], [0.08, 0.84, 0.06]);
+    batch.box(p.curb, [cx, 1.17, z], [4.92, 0.12, 3.21]);
+    batch.box(p.white, [cx, 1.34, z], [2.46, 0.24, 1.92]);
+    batch.add(new THREE.CylinderGeometry(0.24, 0.82, 0.3, 4), p.red, [cx, 1.61, z], [1.83, 1, 1.19], [0, Math.PI / 4, 0]);
+    batch.box(p.glass, [cx, 1.78, z], [0.64, 0.05, 0.42]);
+    for (const end of [-1, 1]) {
+      const outer = x + side * 8.93;
+      batch.box(p.white, [outer, 0.36, z + end * 0.97], [1.18, 0.77, 1.84]);
+      batch.box(p.dark, [outer, 0.45, z + end * 0.97], [1.2, 0.24, 1.8]);
+      batch.box(lawn, [outer, 0.78, z + end * 0.97], [1.2, 0.07, 1.85]);
+      for (let i = 0; i < 9; i++) {
+        const u = 3.66 + i * 0.64;
+        batch.box(p.curb, [x + side * u, wingHeight(u) / 2, z + end * 3.305],
+          [0.022, wingHeight(u), 0.019]);
+      }
+    }
+
+    // The four splayed legs meet the corners of an open steel mast.
+    for (const end of [-1, 1]) {
+      const base: V3 = [x + side * 2.39, 1.97, z + end * 1.38];
+      const tip: V3 = [x + side * 0.105, 4.4, z + end * 0.105];
+      batch.box(p.white, base, [0.32, 0.22, 0.32]);
+      batch.beam(p.curb, base, tip, 0.084);
+      batch.beam(p.dark, tip, [tip[0], 5.72, tip[2]], 0.031);
+    }
+  }
+  for (const y of [4.4, 4.65, 5.63]) batch.box(p.rock, [x, y, z], [0.3, 0.074, 0.3]);
+  batch.cylinder(p.curb, [x, 5.46, z], 0.042, 2.18);
+  batch.box(p.white, [x, 2.035, z], [1.65, 0.09, 1.24]);
+  batch.box(p.glass, [x, 2.09, z], [1.47, 0.05, 1.05]);
+  for (let i = -2; i <= 2; i++) batch.box(p.curb, [x + i * 0.29, 2.125, z], [0.032, 0.028, 1.06]);
+
+  // Recessed glass and a shallow bow in the white marble Great Verandah.
+  batch.box(p.dark, [x, 0.85, z + 2.45], [7.12, 1.4, 0.21]);
+  batch.box(p.glass, [x, 0.79, z + 2.57], [6.93, 1.13, 0.06]);
+  batch.box(p.white, [x, 1.56, z + 2.6], [7.15, 0.13, 1.02]);
+  batch.box(p.white, [x, 1.01, z + 2.93], [7.09, 0.09, 0.16]);
+  for (let i = -11; i <= 11; i++) {
+    const depth = 3.08 - 0.17 * (i / 11) ** 2;
+    batch.box(p.white, [x + i * 0.314, 0.86, z + depth], [Math.abs(i) <= 1 ? 0.145 : 0.119, 1.36, 0.2]);
+  }
+  batch.box(p.white, [x, 1.35, z + 3.1], [1.13, 0.55, 0.21]);
+  batch.box(p.dark, [x, 0.61, z + 2.64], [0.75, 0.82, 0.07]);
+  batch.box(p.brass, [x, 0.61, z + 2.69], [0.04, 0.82, 0.035]);
+  batch.box(p.brass, [x, 1.23, z + 3.22], [0.53, 0.034, 0.04]);
+  batch.add(new THREE.CylinderGeometry(0.14, 0.045, 0.18, 5), p.brass, [x, 1.35, z + 3.22], [1, 1, 0.35]);
+  for (const side of [-1, 1]) batch.beam(p.brass, [x + side * 0.14, 1.23, z + 3.22], [x + side * 0.27, 1.47, z + 3.22], 0.039);
+
+  // The executive wing steps back on each side of the covered rear entrance.
+  batch.box(p.glass, [x, 0.74, z - 2.57], [6.87, 1.23, 0.37]);
+  for (const y of [0.29, 0.87, 1.4]) batch.box(p.white, [x, y, z - 2.62], [6.98, 0.13, 0.51]);
+  for (const side of [-1, 1]) {
+    for (let i = 0; i < 7; i++) batch.box(p.curb, [x + side * (0.61 + i * 0.45), 0.81, z - 2.79], [0.08, 1.22, 0.16]);
+    batch.box(p.white, [x + side * 0.64, 0.61, z - 3.14], [0.14, 0.92, 0.14]);
+    for (let i = 0; i < 4; i++) batch.box(p.curb, [x, 0.052 + i * 0.048, z + side * (3.53 - i * 0.16)], [7.72 - i * 0.12, 0.087, 0.31]);
+  }
+  batch.box(p.curb, [x, 1.11, z - 3], [1.59, 0.13, 0.73]);
+  batch.box(p.dark, [x, 0.63, z - 2.95], [1.09, 0.86, 0.52]);
+  // Brick court flaring towards the avenue and a shallow reflecting pool.
+  const brick = p.path.clone();
+  brick.color.set("#dd8b6c");
+  const court = new THREE.Shape().moveTo(-3.75, -3.32).lineTo(3.75, -3.32)
+    .lineTo(6.4, -6.85).lineTo(-6.4, -6.85).closePath();
+  const apron = new THREE.ShapeGeometry(court);
+  batch.add(apron, brick, [x, 0.068, z], [1, 1, 1], [-Math.PI/2, 0, 0]);
+  apron.dispose();
+  for (const side of [-1, 1]) {
+    batch.box(p.curb, [x + side * 5.075, 0.067, z + 5.085], [0.14, 0.046, 4.46], [0, side * 0.644, 0]);
+    batch.box(p.curb, [x + side * 3.27, 0.071, z + 5.23], [3.76, 0.012, 0.052]);
+    batch.box(p.leaf[1], [x + side * 9.77, 0.072, z], [0.27, 0.22, 6.75]);
+    for (let i = 0; i < 5; i++) {
+      const postX = x + side * (1.99 + i * 0.95);
+      batch.cylinder(p.dark, [postX, 0.185, z + 6.57], 0.038, 0.25);
+      batch.cylinder(p.curb, [postX, 0.325, z + 6.57], 0.047, 0.04);
+    }
+  }
+  drum(batch, p.curb, [x, 0.076, z + 5.23], 0.026, 1.63);
+  drum(batch, p.stone, [x, 0.092, z + 5.23], 0.018, 1.51);
+  drum(batch, p.dark, [x, 0.105, z + 5.23], 0.017, 1.18);
+  drum(batch, p.glass, [x, 0.116, z + 5.23], 0.014, 1.12);
+  for (let i = 0; i < 32; i++) {
+    const angle = i * TAU / 32;
+    batch.box(i%2 ? p.white : p.rock, [x + Math.sin(angle)*1.36, 0.105, z + 5.23 + Math.cos(angle)*1.36],
+      [0.127, 0.009, 0.21], [0, angle+0.32, 0]);
+  }
+}
+
+// Staggered stone courses for the Memorial and harbour pylons.
+export function masonryTexture() {
+  const tile = document.createElement("canvas");
+  tile.width = tile.height = 128;
+  const ctx = tile.getContext("2d")!, rand = random(412);
+  ctx.fillStyle = "#c4b59e";
+  ctx.fillRect(0, 0, 128, 128);
+  for (let row = 0; row < 8; row++) for (let col = -1; col < 4; col++) {
+    ctx.fillStyle = ["#f1e5d0", "#e3d4bb", "#eee2cf", "#f2e8d7", "#e9dccc"][Math.floor(rand() * 5)];
+    ctx.fillRect(col * 32 + (row % 2) * 16, row * 16, 31.5, 15.6);
+  }
+  const map = new THREE.CanvasTexture(tile);
+  map.wrapS = map.wrapT = THREE.RepeatWrapping;
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.anisotropy = 4;
+  return map;
+}
+
+function addWarMemorial(batch: Scenery, p: Palette, x: number, z: number) {
+  const sandstone = new THREE.MeshStandardMaterial({ map: masonryTexture(), roughness: 0.91 });
+  const wall = (centre: V3, size: V3) => {
+    const g = new THREE.BoxGeometry(...size), vertices = g.getAttribute("position"), uv = g.getAttribute("uv");
+    for (let i = 0; i < vertices.count; i++) {
+      const horizontal = Math.abs(g.getAttribute("normal").getY(i)) > 0.5;
+      uv.setXY(i, (vertices.getX(i) + (horizontal ? 0 : vertices.getZ(i))) * 0.62,
+        (horizontal ? vertices.getZ(i) : vertices.getY(i) + centre[1]) * 0.62);
+    }
+    batch.add(g, sandstone, centre);
+    g.dispose();
+  };
+
+  // The Hall of Memory sits beyond a narrow open court, visible between the entrance pylons.
+  batch.box(p.stone, [x, 0.075, z], [7.78, 0.28, 5.04]);
+  batch.box(p.curb, [x, 0.24, z], [2.35, 0.07, 4.38]);
+  batch.box(p.dark, [x, 0.28, z - 0.67], [0.69, 0.03, 2.19]);
+  batch.box(p.glass, [x, 0.3, z - 0.67], [0.58, 0.03, 2.06]);
+  wall([x, 1.355, z + 1.47], [2.38, 2.39, 1.98]);
+  batch.box(p.curb, [x, 2.55, z + 1.47], [2.45, 0.11, 2.06]);
+  wall([x, 2.68, z + 1.47], [2.17, 0.22, 1.98]);
+  batch.box(p.dark, [x, 1.16, z + 0.47], [0.82, 1.75, 0.06]);
+  const arch = new THREE.CircleGeometry(0.41, 14, 0, Math.PI);
+  for (const side of [-1, 1]) {
+    const face = z + 1.47 + side * 1.04;
+    batch.add(arch, p.dark, [x, 2.03, face], [1, 1, 1], [0, side === 1 ? 0 : Math.PI, 0]);
+    batch.box(p.glass, [x, 1.54, face], [0.8, 0.98, 0.025]);
+    for (let i = -2; i <= 2; i++) batch.box(p.curb, [x + i * 0.14, 1.74, face + side * 0.03], [0.028, 1.31 - Math.abs(i) * 0.06, 0.04]);
+    for (const y of [1.05, 2.02]) batch.box(p.curb, [x, y, face + side * 0.04], [0.85, 0.058, 0.05]);
+    wall([x + side * 0.87, 1.4, z + 2.46], [0.23, 2.38, 0.17]);
+  }
+  arch.dispose();
+  batch.box(p.brass, [x, 0.64, z + 0.42], [0.035, 0.69, 0.025]);
+
+  drum(batch, p.curb, [x, 2.91, z + 1.47], 0.26, 1);
+  drum(batch, p.dark, [x, 3.052, z + 1.47], 0.055, 1.02);
+  // Raised copper seams follow the dome all the way up to the finial.
+  const domeSegments = 48;
+  const dome = new THREE.SphereGeometry(0.99, domeSegments, 8, 0, TAU, 0, Math.PI / 2);
+  const pos = dome.getAttribute("position");
+  for (let i = 0; i < pos.count; i++) {
+    if ((i % (domeSegments + 1)) % 3 === 0) pos.setXYZ(i, pos.getX(i) * 1.027, pos.getY(i), pos.getZ(i) * 1.027);
+  }
+  dome.computeVertexNormals();
+  batch.add(dome, p.copper, [x, 3.06, z + 1.47], [1, 0.71, 1]);
+  dome.dispose();
+  batch.cylinder(p.brass, [x, 3.79, z + 1.47], 0.044, 0.15);
+  for (let i = 0; i < 16; i++) {
+    const a = i * TAU / 16;
+    batch.box(p.dark, [x + Math.sin(a), 2.91, z + 1.47 + Math.cos(a)], [0.084, 0.14, 0.026], [0, a, 0]);
+  }
+
+  // Extruded openings cast shadows into both cloisters, even at a low viewing angle.
+  const span = new THREE.Shape();
+  span.moveTo(-0.31, 0); span.lineTo(-0.24, 0); span.lineTo(-0.24, 0.58);
+  span.absarc(0, 0.58, 0.24, Math.PI, 0, true);
+  span.lineTo(0.24, 0); span.lineTo(0.31, 0); span.lineTo(0.31, 0.98); span.lineTo(-0.31, 0.98);
+  const arcade = new THREE.ExtrudeGeometry(span, { depth: 0.12, bevelEnabled: false, curveSegments: 5 });
+  for (const side of [-1, 1]) {
+    const px = x + side * 1.19;
+    wall([x + side * 2.78, 0.99, z + 0.36], [2.08, 1.8, 4.24]);
+    batch.box(p.copper, [x + side * 2.73, 1.91, z + 0.36], [2.18, 0.085, 4.17]);
+    batch.box(p.curb, [x + side * 2.79, 1.95, z + 2.45], [2.11, 0.15, 0.11]);
+    for (let i = 0; i < 4; i++) batch.box(p.dark, [x + side * 3.826, 0.77, z - 1.06 + i * 0.96], [0.024, 0.38, 0.1]);
+    batch.box(p.curb, [x + side * 3.81, 1.96, z + 0.36], [0.09, 0.17, 4.28]);
+    batch.box(p.curb, [x + side * 2.8, 1.95, z - 1.77], [2.11, 0.15, 0.11]);
+    batch.box(p.dark, [x + side * 1.68, 1.28, z + 0.12], [0.18, 1.13, 3.84]);
+    batch.box(p.stone, [px, 0.56, z + 0.12], [0.81, 0.7, 4.43]);
+    for (let i = 0; i < 6; i++) batch.add(arcade, p.curb, [x + side * 0.84, 0.9, z - 1.49 + i * 0.62], [1, 1, 1], [0, side * Math.PI / 2, 0]);
+    batch.box(p.copper, [px, 1.91, z + 0.12], [0.92, 0.1, 4.21]);
+    wall([x + side * 1.46, 1.01, z + 2.13], [0.58, 1.79, 0.7]);
+    wall([px, 1.768, z - 2.06], [0.78, 3.46, 0.93]);
+    batch.box(p.curb, [px, 3.52, z - 2.06], [0.81, 0.09, 0.97]);
+    wall([x + side * 1.75, 1.38, z - 1.87], [0.49, 2.63, 0.8]);
+    batch.box(p.curb, [x + side * 1.75, 2.73, z - 1.87], [0.49, 0.085, 0.84]);
+    batch.box(p.curb, [px, 0.35, z - 2.49], [0.95, 0.54, 0.59]);
+    for (let i = 0; i < 3; i++) batch.box(p.dark, [x + side * (2.27 + i * 0.59), 0.78, z - 1.764], [0.058, 0.25, 0.026]);
+    batch.box(p.leaf[0], [x + side * 2.87, 0.12, z - 2.08], [1.74, 0.31, 0.39]);
+    for (let i = 0; i < 6; i++) batch.add(distantCanopy, p.red, [x + side * (2.2 + i * 0.26), 0.296, z - 2.08], [0.08, 0.07, 0.09]);
+    batch.box(p.curb, [x + side * 0.63, 1.035, z - 2.24], [0.43, 1.41, 0.44]);
+    batch.box(p.brass, [x + side * 0.63, 1.31, z - 2.468], [0.095, 0.18, 0.059]);
+  }
+  arcade.dispose();
+  // The shadowed bronze doors sit above the fan of stone steps. A narrow
+  // grille leaves the cool light of the court visible behind the entrance.
+  batch.box(p.curb, [x, 1.686, z - 2.28], [1.67, 0.27, 0.51]);
+  batch.box(p.stone, [x, 1.84, z - 2.28], [1.69, 0.08, 0.53]);
+  batch.box(p.dark, [x, 1.015, z - 2.13], [0.88, 1.1, 0.07]);
+  for (let i = -3; i <= 3; i++) batch.box(p.wood, [x + i * 0.118, 1.025, z - 2.176], [0.025, 1.08, 0.028]);
+  for (const side of [-1, 1]) {
+    batch.box(p.wood, [x + 0.401 * side, 1.016, z - 2.43], [0.073, 1.12, 0.08]);
+    batch.box(p.dark, [x + side * 0.62, 1.314, z - 2.52], [0.072, 0.133, 0.026]);
+    batch.box(p.white, [x + side * 0.62, 1.3, z - 2.543], [0.043, 0.082, 0.027]);
+    batch.box(p.stone, [x + side * 1.37, 0.31, z - 2.47], [1.22, 0.49, 0.72]);
+    batch.box(p.curb, [x + side * 1.37, 0.568, z - 2.49], [1.26, 0.052, 0.74]);
+    batch.beam(p.dark, [x + side * 0.73, 0.34, z - 3.48], [x + side * 0.48, 0.77, z - 2.38], 0.016);
+    for(const t of [0,0.5,1]) batch.cylinder(p.dark, [x + side * (0.73 - t*0.25), 0.205 + t*0.43, z - 3.48 + t*1.1], 0.014, 0.285);
+  }
+  batch.box(p.wood, [x, 1.55, z - 2.43], [0.86, 0.065, 0.09]);
+  for (let i = 0; i < 8; i++) batch.box(p.stone, [x, 0.077 + i * 0.053, z - 3.5 + i * 0.149], [2.41 - i * 0.12, 0.091, 0.21]);
+  batch.box(p.path, [x, 0.036, z - 4.42], [8.54, 0.065, 4.09]);
+  drum(batch, p.curb, [x, 0.066, z - 5.12], 0.045, 1.29);
+  drum(batch, p.dark, [x, 0.1, z - 5.12], 0.034, 1.17);
+  drum(batch, p.glass, [x, 0.119, z - 5.12], 0.019, 1.09);
+  const rim = new THREE.TorusGeometry(1.26, 0.027, 5, 32);
+  batch.add(rim, p.dark, [x, 0.255, z - 5.12], [1, 1, 1], [Math.PI / 2, 0, 0]);
+  rim.dispose();
+  for (let i=0; i<12; i++) {
+    const az = i*TAU/12, sx = Math.sin(az), sz = Math.cos(az);
+    batch.beam(p.dark,[x + sx*1.16, 0.083, z - 5.12 + sz*1.16], [x + sx*1.26, 0.25, z - 5.12 + sz*1.26], 0.021);
+  }
+}
+
+function addQuestacon(batch: Scenery, p: Palette, x: number, z: number) {
+  // The white exhibition wings enclose the rotunda, leaving the glazed foyer open to the lake.
+  drum(batch, p.curb, [x, 0.03, z], 0.16, 3.21);
+  drum(batch, p.white, [x, 1.13, z - 0.67], 2.18, 2.29);
+  drum(batch, p.curb, [x, 2.22, z - 0.67], 0.11, 2.34);
+  // A ribbon of high windows wraps the back of the exhibition drum.
+  for (const [mat, y, h] of [[p.red, 0.2, 0.2], [p.glass, 1.59, 0.32], [p.curb, 1.79, 0.081]] as const) {
+    const band = new THREE.CylinderGeometry(2.307, 2.307, h, 12, 1, true, Math.PI / 2, Math.PI);
+    batch.add(band, mat, [x, y, z - 0.67]);
+    band.dispose();
+  }
+  for (let i = -5; i <= 5; i++) {
+    const angle = i * Math.PI / 12;
+    batch.box(p.white, [x - Math.sin(angle) * 2.307, 1.59, z - 0.67 - Math.cos(angle) * 2.307], [0.059, 0.36, 0.067], [0, angle, 0]);
+  }
+  batch.box(p.curb, [x, 0.78, z - 2.93], [1.16, 1.35, 0.28]);
+  batch.box(p.dark, [x, 0.62, z - 3.086], [0.77, 1.03, 0.041]);
+  batch.box(p.rock, [x, 1.2, z - 3.06], [1.17, 0.078, 0.39]);
+  drum(batch, p.white, [x, 2.63, z - 0.45], 0.82, 0.92);
+  drum(batch, p.dark, [x, 3.09, z - 0.45], 0.22, 0.89);
+  drum(batch, p.white, [x, 3.24, z - 0.45], 0.11, 0.97);
+  drum(batch, p.rock, [x, 3.3, z - 0.45], 0.03, 0.79);
+  for (let i = 0; i < 16; i++) {
+    const angle = i * TAU / 16;
+    batch.box(p.white, [x + Math.sin(angle) * 0.89, 3.09, z - 0.45 + Math.cos(angle) * 0.89], [0.115, 0.24, 0.09], [0, angle, 0]);
+  }
+  for (const side of [-1, 1]) {
+    const cx = x + side * 1.79, height = side > 0 ? 2.55 : 2.24;
+    batch.box(p.red, [cx, 0.16, z + 0.15], [1.65, 0.29, 3.4]);
+    batch.box(p.white, [cx, height / 2 + 0.12, z + 0.15], [1.62, height - 0.24, 3.37]);
+    batch.box(p.curb, [cx, height - 0.69, z + 0.15], [1.655, 0.052, 3.4]);
+    batch.box(p.curb, [cx, height, z + 0.15], [1.69, 0.072, 3.46]);
+    batch.box(p.white, [cx, height + 0.043, z + 0.15], [1.55, 0.035, 3.28]);
+    for (const y of [height - 0.41, height - 1.02]) {
+      if (side === 1) for (let i = -1; i <= 1; i++) {
+        batch.box(p.dark, [cx + i * 0.46, y, z + 1.845], [0.318, 0.38, 0.025]);
+        batch.box(p.glass, [cx + i * 0.46, y + 0.094, z + 1.86], [0.315, 0.16, 0.014]);
+        batch.box(p.curb, [cx + i * 0.46, y, z + 1.875], [0.018, 0.38, 0.016]);
+      }
+      for (let i = -2; i <= 2; i++) {
+        const wz = z + 0.15 + i * 0.59;
+        batch.box(p.dark, [cx + side * 0.82, y, wz], [0.035, 0.38, 0.36]);
+        batch.box(p.curb, [cx + side * 0.84, y, wz], [0.025, 0.026, 0.36]);
+      }
+    }
+    batch.box(p.dark, [cx + side * 0.83, 0.65, z + 1.38], [0.04, 0.67, 0.3]);
+    batch.box(p.leaf[1], [cx, 0.17, z + 2.03], [1.28, 0.21, 0.28]);
+  }
+  for (let i = -4; i <= 4; i++) {
+    const offset = i * 0.23, depth = 1.56 + 0.29 * offset * offset;
+    batch.box(p.glass, [x + offset, 1.03, z + depth], [0.263, 1.94, 0.083], [0, -offset * 0.55, 0]);
+    batch.box(p.curb, [x + offset, 1.08, z + depth + 0.06], [0.026, 1.98, 0.047]);
+    if (i % 2) batch.box(i < 0 ? p.copper : p.brass, [x + offset, 1.42, z + depth + 0.095], [0.089, 0.84, 0.028]);
+  }
+  batch.box(p.white, [x, 2.04, z + 1.43], [2.02, 0.12, 1.14]);
+  batch.box(p.dark, [x, 0.51, z + 1.76], [0.91, 0.82, 0.25]);
+  batch.box(p.glass, [x, 0.49, z + 1.9], [0.79, 0.75, 0.05]);
+  batch.box(p.curb, [x, 0.5, z + 1.94], [0.032, 0.76, 0.03]);
+  batch.box(p.rock, [x - 0.62, 0.96, z + 2.08], [2.58, 0.085, 0.83]);
+  for (const dx of [-1.71, -0.64, 0.5]) batch.cylinder(p.curb, [x + dx, 0.5, z + 2.32], 0.045, 0.94);
+  const q = new THREE.TorusGeometry(0.32, 0.065, 5, 22);
+  batch.add(q, p.glass, [x - 1.76, 1.6, z + 1.92]);
+  q.dispose();
+  batch.box(p.glass, [x - 1.52, 1.38, z + 1.94], [0.12, 0.37, 0.11], [0, 0, 0.72]);
+
+  // Small armillary sphere beside the approach, clear of the road around the bridge.
+  const sx = x - 3.44, sz = z - 0.13;
+  drum(batch, p.stone, [sx, 0.12, sz], 0.25, 0.51, 0.42);
+  batch.cylinder(p.dark, [sx, 0.47, sz], 0.081, 0.57);
+  const orbit = new THREE.TorusGeometry(0.57, 0.035, 5, 20);
+  for (let i = 0; i < 3; i++) batch.add(orbit, i === 1 ? p.brass : p.red, [sx, 1.19, sz], [1, 1, 1], [i * 0.89, i * 1.11, -0.28]);
+  orbit.dispose();
+  batch.sphere(p.brass, [sx, 1.19, sz], [0.13, 0.13, 0.13]);
+  batch.beam(p.dark, [sx - 0.24, 0.53, sz], [sx + 0.24, 1.85, sz], 0.028);
+}
+
+function addTelstraTower(batch: Scenery, p: Palette, x: number, z: number) {
+  // Belled concrete podium, microwave galleries, glazed lookout and the striped aerial.
+  const tier = (mat: THREE.Material, y: number, height: number, base: number, top = base) =>
+    drum(batch, mat, [x, y, z], height, base, top);
+  tier(p.stone, 0.09, 0.29, 2.23, 2.08);
+  tier(p.glass, 0.51, 0.58, 1.71);
+  tier(p.curb, 0.83, 0.14, 1.99);
+  tier(p.white, 1.02, 0.28, 1.87, 0.57);
+  batch.box(p.dark, [x - 1.71, 0.51, z], [0.12, 0.63, 0.78]);
+  batch.box(p.curb, [x - 1.8, 0.5, z], [0.06, 0.58, 0.037]);
+  batch.box(p.white, [x - 1.99, 0.8, z], [0.68, 0.093, 1.16]);
+  for (let step = 0; step < 3; step++) batch.box(p.stone, [x - 2.41 + step * 0.16, 0.05 + step * 0.054, z], [0.22, 0.099, 1.08]);
+  tier(p.curb, 2.95, 3.65, 0.53, 0.45);
+  tier(p.curb, 4.89, 0.38, 0.45, 1.13);
+  tier(p.dark, 5.68, 1.24, 0.86);
+  for (const y of [5.08, 5.71, 6.34]) tier(p.curb, y, 0.088, 1.32);
+  const dish = new THREE.CylinderGeometry(0.175, 0.15, 0.13, 12);
+  for (let i = 0; i < 12; i++) {
+    const a = i * TAU / 12, sx = Math.sin(a), sz = Math.cos(a);
+    batch.box(p.white, [x + sx * 1.7, 0.51, z + sz * 1.7], [0.08, 0.61, 0.12], [0, a, 0]);
+    batch.box(p.rock, [x + sx * 1.04, 5.7, z + sz * 1.04], [0.042, 1.23, 0.28], [0, a, 0]);
+    const y = i % 2 ? 5.36 : 6.03;
+    batch.add(dish, p.dark, [x + sx * 1.19, y, z + sz * 1.19], [1.14, 1, 1.14], [Math.PI / 2, 0, -a]);
+    batch.add(dish, p.white, [x + sx * 1.28, y, z + sz * 1.28], [1, 1, 1], [Math.PI / 2, 0, -a]);
+  }
+  dish.dispose();
+  tier(p.curb, 6.49, 0.24, 1.19, 0.9);
+  tier(p.glass, 7.03, 0.88, 0.91);
+  for (const y of [6.62, 7.04, 7.46]) tier(p.white, y, 0.112, 0.95);
+  for (let i = 0; i < 20; i++) {
+    const a = i * TAU / 20;
+    batch.box(p.white, [x + Math.sin(a) * 0.909, 7.03, z + Math.cos(a) * 0.909], [0.041, 0.84, 0.058], [0, a, 0]);
+  }
+  tier(p.curb, 7.58, 0.18, 0.94, 0.59);
+  tier(p.rock, 7.84, 0.35, 0.53);
+  tier(p.white, 8.03, 0.095, 0.73);
+  tier(p.curb, 9.05, 2.06, 0.35, 0.23);
+  tier(p.dark, 10.1, 0.12, 0.41);
+  tier(p.rock, 10.84, 1.42, 0.21, 0.118);
+  for (let i = 0; i < 7; i++) batch.cylinder(i % 2 ? p.curb : p.red, [x, 11.69 + i * 0.299, z], 0.122 - i * 0.011, 0.3);
+  batch.cylinder(p.dark, [x, 13.7, z], 0.026, 0.2);
+}
+
+function addVillageCentre(batch: Scenery, p: Palette, x: number, z: number, obstacles: TreeObstacle[]) {
+  // A continuous barrel roof over a timber arch, with a glazed strip following the curve.
+  const rise = (u: number) => 1.94 - 0.204 * u * u;
+  const vault = (mat: THREE.Material, width: number, depth: number, dz: number, lift: number, thickness?: number) => {
+    const h = width / 2, y = rise(h) + lift, peak = 2 * (1.94 + lift) - y;
+    const face = new THREE.Shape();
+    face.moveTo(-h, y); face.quadraticCurveTo(0, peak, h, y);
+    if (thickness) {
+      face.lineTo(h, y - thickness);
+      face.quadraticCurveTo(0, peak - thickness, -h, y - thickness);
+    } else {
+      face.lineTo(h, 0.16); face.lineTo(-h, 0.16);
+    }
+    const shell = new THREE.ExtrudeGeometry(face, { depth, bevelEnabled: false, curveSegments: 16 });
+    batch.add(shell, mat, [x, 0, z + dz - depth / 2]);
+    shell.dispose();
+  };
+  drum(batch, p.stone, [x, 0.06, z], 0.24, 2.19);
+  vault(p.glass, 3.48, 2.44, 0, -0.12);
+  vault(p.rock, 4.54, 3.32, 0, 0, 0.102);
+  vault(p.glass, 4.36, 0.54, -0.24, 0.023, 0.028);
+  for (const side of [-1, 1]) {
+    vault(p.wood, 4.5, 0.13, side * 1.6, -0.088, 0.154);
+    vault(p.curb, 4.45, 0.045, -0.24 + side * 0.28, 0.036, 0.04);
+    for (let i = -4; i <= 4; i++) {
+      const u = i * 0.397, height = rise(u) - 0.26;
+      batch.box(p.dark, [x + u, height / 2 + 0.16, z + side * 1.227], [0.042, height, 0.045]);
+    }
+    for (const edge of [-1, 1]) {
+      const post: V3 = [x + 1.36 * edge, 0.78, z + side * 1.54];
+      batch.cylinder(p.curb, [post[0], 0.45, post[2]], 0.075, 0.76);
+      for (const u of [0.64, 1.9]) batch.beam(p.wood, post, [x + u * edge, rise(u) - 0.2, post[2]], 0.068);
+    }
+    batch.box(p.stone, [x + side * 1.74, 0.52, z], [0.19, 0.79, 2.46]);
+  }
+  for (let i = -6; i <= 6; i++) batch.box(p.curb, [x + i * 0.32, rise(i * 0.32) + 0.009, z], [0.023, 0.05, 3.32]);
+  batch.box(p.red, [x, 0.65, z + 1.36], [0.99, 1.02, 0.29]);
+  batch.box(p.dark, [x, 0.6, z + 1.52], [0.79, 0.92, 0.053]);
+  batch.box(p.wood, [x, 0.61, z + 1.55], [0.038, 0.92, 0.051]);
+  for (let i = 0; i < 3; i++) batch.box(p.wood, [x, 0.12 - i * 0.035, z + 1.68 + i * 0.29], [3.7, 0.1, 0.3]);
+
+  // Keep the main path through the plantation clear. Small saplings echo the contour planting.
+  for (const side of [-1, 1]) {
+    for (let i = 0; i < 4; i++) tree(batch, p, x + side * (3.9 + i * 0.22), z - 3.7 + i * 2.6, 2.8 + i * 0.3, i + 20, obstacles);
+    for (let row = 0; row < 3; row++) for (let i = 0; i < 5; i++) {
+      const sx = x + side * (0.36 + i * 0.63), sz = z - 2.61 - row * 0.76 + i * i * 0.021;
+      batch.box(p.wood, [sx, 0.16, sz], [0.052, 0.38, 0.052]);
+      batch.add(hillsideCanopy, p.canopy, [sx, 0.45, sz], [0.205, 0.37 + row * 0.07, 0.205], [0, i, 0], canopyColors[row]);
+    }
+  }
+}
+
 function addLandmarks(root: THREE.Group, batch: Scenery, p: Palette, beacons: Map<string, THREE.Object3D>, treeObstacles: TreeObstacle[], wind: { value: number }) {
   for (const landmark of landmarks) {
     if (landmark.id === "airport") continue;
     const [x, , z] = landmark.position;
     let beaconHeight = 3.4;
     if (landmark.id === "parliament") {
-      batch.box(p.stone, [x, 0.8, z], [9.2, 1.6, 6.2]);
-      batch.box(p.white, [x, 1.7, z + 0.25], [9.35, 0.24, 5.4]);
-      batch.box(p.glass, [x, 1.02, z + 3.12], [4.8, 1.22, 0.05]);
-      for (let i = -4; i <= 4; i++) batch.box(p.white, [x + i * 0.59, 1.04, z + 3.18], [0.09, 1.32, 0.14]);
-      batch.box(p.white, [x, 1.95, z + 2.8], [5.8, 0.3, 1.1]);
-      for (const side of [-1, 1]) {
-        batch.box(p.leaf[2], [x + side * 3.25, 2.03, z - 0.3], [2.45, 0.4, 4.8], [0, 0, -side * 0.13]);
-        batch.box(p.white, [x + side * 4.45, 2, z - 0.3], [0.12, 0.24, 4.9]);
-        for (const depth of [-1.5, 1.5]) batch.beam(p.white, [x + side * 2.15, 1.9, z + depth], [x + side * 0.22, 6.65, z], 0.115);
-      }
-      batch.cylinder(p.white, [x, 6.8, z], 0.055, 3.3);
-      addAustralianFlag(root, x, 7.85, z, wind);
-      for (const side of [-1, 1]) for (let planting = 0; planting < 6; planting++) {
-        batch.sphere(p.leaf[1], [x + side * 4.78, 0.22, z - 2.35 + planting * 0.9], [0.3, 0.24 + (planting % 2) * 0.08, 0.4]);
-      }
-      for (let i = 0; i < 4; i++) batch.box(p.stone, [x, 0.04 + i * 0.045, z + 3.45 - i * 0.14], [6 - i * 0.3, 0.09, 0.28]);
-      beaconHeight = 4.5;
+      addParliamentHouse(batch, p, x, z);
+      addFlag(root, x, 6.06, z, wind);
+      beaconHeight = 3.2;
     } else if (landmark.id === "questacon") {
-      batch.cylinder(p.white, [x, 1.35, z], 2.85, 2.7);
-      batch.cylinder(p.stone, [x, 2.73, z], 2.95, 0.17);
-      batch.cylinder(p.white, [x, 2.91, z], 1.5, 0.24);
-      for (let i = 0; i < 12; i++) {
-        const angle = i * TAU / 12;
-        batch.box(p.glass, [x + Math.sin(angle) * 2.61, 1.5, z + Math.cos(angle) * 2.61], [0.82, 1.26, 0.08], [0, angle, 0]);
-        batch.box(p.stone, [x + Math.sin(angle) * 2.76, 1.4, z + Math.cos(angle) * 2.76], [0.13, 2.6, 0.15], [0, angle, 0]);
-      }
-      batch.box(p.red, [x, 1.15, z + 2.65], [1.6, 2.3, 0.4]);
-      batch.box(p.glass, [x, 0.95, z + 2.9], [1.12, 1.9, 0.05]);
-      batch.box(p.white, [x, 2.35, z + 3], [2.2, 0.15, 1.1]);
-      for (let i = 0; i < 3; i++) batch.add(new THREE.TorusGeometry(0.82, 0.055, 6, 32), i === 1 ? p.brass : p.red, [x - 4.1, 1.24, z + 1.1], [1, 1, 1], [i * 0.8, i * 1.05, 0]);
-      batch.cylinder(p.stone, [x - 4.1, 0.16, z + 1.1], 0.95, 0.25);
-      beaconHeight = 4.2;
+      addQuestacon(batch, p, x, z);
+      beaconHeight = 4.09;
     } else if (landmark.id === "war-memorial") {
-      batch.box(p.stone, [x, 1.1, z], [7.6, 2.2, 4.9]);
-      batch.box(p.stone, [x, 2.45, z + 0.25], [3.2, 1.25, 3.1]);
-      batch.add(new THREE.SphereGeometry(1.65, 20, 10, 0, TAU, 0, Math.PI / 2), p.copper, [x, 3.05, z + 0.25], [1, 0.78, 1]);
-      batch.cylinder(p.copper, [x, 4.38, z + 0.25], 0.06, 0.3);
-      for (const side of [-1, 1]) {
-        batch.box(p.copper, [x + side * 2.72, 2.25, z], [2.05, 0.15, 4.85]);
-        for (let i = 0; i < 3; i++) {
-          const wx = x + side * (1.65 + i * 0.76);
-          batch.box(p.dark, [wx, 1.1, z - 2.47], [0.43, 1.15, 0.055]);
-          batch.add(new THREE.CircleGeometry(0.215, 12, 0, Math.PI), p.dark, [wx, 1.675, z - 2.51], [1, 1, 1], [0, Math.PI, 0]);
-        }
-      }
-      batch.box(p.dark, [x, 0.95, z - 2.48], [1.3, 1.9, 0.06]);
-      batch.add(new THREE.CircleGeometry(0.65, 18, 0, Math.PI), p.dark, [x, 1.9, z - 2.52], [1, 1, 1], [0, Math.PI, 0]);
-      for (let i = 0; i < 3; i++) batch.box(p.stone, [x, 0.04 + i * 0.05, z - 2.8 + i * 0.12], [4.4 - i * 0.2, 0.1, 0.25]);
-      batch.box(p.stone, [x, 0.035, z - 6.5], [2.5, 0.08, 5]);
-      batch.box(p.glass, [x, 0.085, z - 6.5], [2.15, 0.04, 4.65]);
-      for (const side of [-1, 1]) for (let i = 0; i < 8; i++) batch.sphere(p.red, [x + side * 1.6, 0.15, z - 4.5 - i * 0.5], [0.13, 0.09, 0.13]);
-      beaconHeight = 5.2;
+      addWarMemorial(batch, p, x, z);
+      beaconHeight = 4.97;
     } else if (landmark.id === "telstra") {
-      batch.cylinder(p.stone, [x, 0.3, z], 2.2, 0.6);
-      batch.cylinder(p.white, [x, 5.3, z], 0.39, 10.3);
-      for (const h of [6.9, 8]) {
-        batch.cylinder(p.white, [x, h - 0.3, z], 1.42, 0.18);
-        batch.cylinder(p.glass, [x, h, z], 1.22, 0.48);
-        batch.cylinder(p.white, [x, h + 0.3, z], 1.43, 0.16);
-      }
-      batch.cylinder(p.white, [x, 11.2, z], 0.09, 4.2);
-      batch.cylinder(p.dark, [x, 12.6, z], 0.04, 2.4);
-      for (const h of [9.3, 10, 10.6]) batch.cylinder(p.white, [x, h, z], 0.58, 0.11);
-      beaconHeight = 9.8;
+      addTelstraTower(batch, p, x, z);
+      beaconHeight = 8.91;
     } else if (landmark.id === "arboretum") {
-      batch.cylinder(p.stone, [x, 0.23, z], 2, 0.46);
-      batch.add(new THREE.SphereGeometry(2, 24, 10, 0, TAU, 0, Math.PI / 2), p.glass, [x, 0.46, z], [1, 0.6, 1]);
-      for (let i = 0; i < 11; i++) {
-        const angle = i * Math.PI / 10;
-        batch.add(new THREE.TorusGeometry(2.04, 0.04, 4, 24, Math.PI), p.wood, [x, 0.46, z], [1, 0.6, 1], [0, angle, 0]);
-      }
-      batch.box(p.wood, [x, 0.12, z + 2.1], [4.2, 0.2, 1.1]);
-      for (const side of [-1, 1]) for (let i = 0; i < 4; i++) tree(batch, p, x + side * (3.9 + i * 0.6), z - 3.7 + i * 2.6, 2.8 + i * 0.3, i + 20, treeObstacles);
-      beaconHeight = 3.5;
+      addVillageCentre(batch, p, x, z, treeObstacles);
+      beaconHeight = 2.95;
     }
     const beacon = new THREE.Mesh(new THREE.OctahedronGeometry(0.38), new THREE.MeshStandardMaterial({ color: "#ffe195", emissive: "#947821", emissiveIntensity: 0.25, roughness: 0.38, metalness: 0.3 }));
-    beacon.position.set(x, beaconHeight, z); beacon.name = `${landmark.id}-beacon`; root.add(beacon); beacons.set(landmark.id, beacon);
-    const signZ = landmark.id === "war-memorial" ? z - 3.9 : z + (landmark.id === "parliament" ? 4.4 : 3.8);
-    const signX = x + (landmark.id === "parliament" ? 3.35 : 2.3);
+    beacon.position.set(landmark.id === "telstra" ? x - 0.93 : x, beaconHeight, z); beacon.name = `${landmark.id}-beacon`; root.add(beacon); beacons.set(landmark.id, beacon);
+    const signZ = landmark.id === "war-memorial" ? z - 3.37 : z + 3.38;
+    const signX = x + (landmark.id === "parliament" ? 7.28 : landmark.id === "war-memorial" ? 4.84 : landmark.id === "arboretum" ? -3.1 : 3.65);
     sign(root, batch, p, landmark.shortName.toUpperCase(), signX, signZ, landmark.id === "war-memorial" ? Math.PI : 0);
   }
 }
@@ -498,12 +933,13 @@ function sign(root: THREE.Group, batch: Scenery, p: Palette, text: string, x: nu
   const ctx = canvas.getContext("2d")!;
   ctx.fillStyle = "#253f37"; ctx.fillRect(0, 0, 768, 192);
   ctx.strokeStyle = "#bfa66a"; ctx.lineWidth = 6; ctx.strokeRect(10, 10, 748, 172);
-  ctx.fillStyle = "#fff4d5"; ctx.font = "600 45px sans-serif"; ctx.textAlign = "center"; ctx.fillText(text, 384, 91);
-  ctx.fillStyle = "#baccad"; ctx.font = "24px sans-serif"; ctx.fillText("C A N B E R R A  •  E X P L O R E", 384, 143);
+  ctx.fillStyle = "#fff4d5"; ctx.font = "600 53px sans-serif"; ctx.textAlign = "center"; ctx.fillText(text, 384, 91);
+  ctx.fillStyle = "#baccad"; ctx.font = "27px sans-serif"; ctx.fillText("C A N B E R R A  •  E X P L O R E", 384, 143);
   const map = new THREE.CanvasTexture(canvas); map.colorSpace = THREE.SRGBColorSpace;
-  const label = new THREE.Mesh(new THREE.PlaneGeometry(2.8, 0.7), new THREE.MeshStandardMaterial({ map, roughness: 0.85, side: THREE.DoubleSide }));
-  label.position.set(x, 1.15, z); label.rotation.y = rotation; root.add(label);
-  for (const side of [-1, 1]) batch.box(p.wood, [x + side * 1.12, 0.55, z], [0.1, 1.1, 0.1]);
+  const label = new THREE.Mesh(new THREE.PlaneGeometry(2.32, 0.58), new THREE.MeshStandardMaterial({ map, roughness: 0.85 }));
+  batch.box(p.dark, [x, 0.91, z - Math.cos(rotation) * 0.034], [2.34, 0.6, 0.052]);
+  label.position.set(x, 0.91, z); label.rotation.y = rotation; root.add(label);
+  for (const side of [-1, 1]) batch.box(p.wood, [x + side * 0.92, 0.37, z - Math.cos(rotation) * 0.06], [0.085, 0.8, 0.085]);
 }
 
 function tree(batch: Scenery, p: Palette, x: number, z: number, height: number, seed: number, obstacles: TreeObstacle[]) {
@@ -523,7 +959,7 @@ function tree(batch: Scenery, p: Palette, x: number, z: number, height: number, 
     batch.beam(p.bark, [x + leanX * 0.75, height * (0.38 + i * 0.045), z + leanZ * 0.75], [bx, by, bz], height * 0.018);
     const tint = canopyColors[(seed + i) % canopyColors.length];
     const distant = Math.hypot(x, z) > 47 && height < 7;
-    const crownScale = distant ? 0.57 : 0.42 + rand() * 0.15;
+    const crownScale = distant ? 0.84 : 0.68 + rand() * 0.23;
     batch.add(distant ? distantCanopy : canopy, p.canopy, [bx, by + height * 0.08, bz], [height * (0.18 + rand() * 0.04) * crownScale, height * (0.12 + rand() * 0.06) * crownScale, height * (0.17 + rand() * 0.05) * crownScale], [0, angle, 0], tint);
     for (let card = 0; card < (distant ? 2 : 3); card++) {
       batch.add(leafCard, p.fringe, [bx, by + height * 0.065, bz],
@@ -543,10 +979,15 @@ function addLandscape(root: THREE.Group, p: Palette, obstacles: TreeObstacle[]) 
     if (landmarks.some((landmark) => Math.hypot(x - landmark.position[0], z - landmark.position[2]) < 7)) continue;
     if (suburbanRoadSamples.some((point) => Math.hypot(x - point.x, z - point.z) < 3.4)) continue;
     if (collectibles.some((item) => Math.hypot(x - item.position[0], z - item.position[2]) < 2.3)) continue;
-    tree(Math.hypot(x, z) > 43 ? distant : batch, p, x, z, 3.3 + rand() * 3, i + 1, obstacles);
+    // Frame the west approach to the tower without putting the chase camera inside the gum.
+    const treeZ = x > 20 && x < 23 && Math.abs(z - 20) < 1 ? z + 3.6 : z;
+    const height = 3.3 + rand() * 3;
+    if (Math.abs(x) < 11 && Math.abs(z + 28) < 5) continue;
+    tree(Math.hypot(x, z) > 43 ? distant : batch, p, x, treeZ, height, i + 1, obstacles);
   }
   for (const [x, z, h] of [[-7, 7.2, 4.6], [7, 8.1, 4.9], [-11, -13, 5.2], [11, -12, 4.7], [-9, 21, 4.7], [10, 24, 5.6], [-38, 10, 5.5], [35, 10, 5]]) tree(batch, p, x, z, h, Math.abs(x * 4), obstacles);
-  for (const [x, z, h] of [[-18, -38, 8], [-39, -33, 8.8], [-43, 31, 8.2], [19, 36, 7.8], [-17, 43, 8.6], [31, -36, 7.4]]) tree(batch, p, x, z, h, 920 + Math.abs(x), obstacles);
+  for (const [x, z, h] of [[-18, -38, 8], [-39, -33, 8.8], [-43, 31, 8.2], [19, 36, 7.8], [-17, 43, 8.6], [31, -36, 7.4],
+    [-12, -34, 5.6], [12, -34, 5.2], [-8, -38, 5.7], [8, -38, 4.8]]) tree(batch, p, x, z, h, 920 + Math.abs(x), obstacles);
   for (const [cx, cz] of [[-69, -38], [-69, 35], [-33, 72], [17, 78], [75, 50], [73, -59]]) {
     for (let i = 0; i < 4; i++) {
       const a = i * 2.4;
@@ -592,7 +1033,7 @@ function addParkDetails(batch: Scenery, p: Palette) {
     for (const side of [-1, 1]) batch.box(p.dark, [x + side * 0.65, 0.24, z], [0.06, 0.48, 0.42]);
   }
   for (const z of [-22, -15, 10, 19, 36]) for (const side of [-1, 1]) {
-    const x = side * 3.2;
+    const x = side * (z === -22 ? 8.81 : z === 19 ? 5.98 : 3.2);
     batch.cylinder(p.dark, [x, 1.27, z], 0.045, 2.54);
     batch.box(p.dark, [x, 2.6, z], [0.36, 0.07, 0.36]);
     batch.box(p.white, [x, 2.43, z], [0.23, 0.27, 0.23]);
@@ -609,7 +1050,7 @@ function addParkDetails(batch: Scenery, p: Palette) {
   }
   for (let i = 0; i < 18; i++) batch.box(p.wood, [-15, 0.14, 3.8 + i * 0.18], [2.2, 0.13, 0.15]);
   for (const x of [-16, -14]) for (const z of [3.8, 6.6]) batch.cylinder(p.wood, [x, 0.4, z], 0.085, 0.8);
-  for (const [x, z] of [[-6, -23], [6, -23], [-5.5, 23], [5.5, 23]]) {
+  for (const [x, z] of [[-7.41, -23], [7.41, -23], [-5.5, 23], [5.5, 23]]) {
     batch.box(p.stone, [x, 0.15, z], [1.7, 0.3, 1]);
     for (let i = 0; i < 7; i++) {
       batch.sphere(p.leaf[0], [x - 0.65 + i * 0.2, 0.35, z], [0.24, 0.22, 0.32]);
@@ -628,7 +1069,7 @@ function woodland(x: number, z: number) {
 function addHorizon(root: THREE.Group, p: Palette, existingTrees: TreeObstacle[]) {
   const rand = random(33);
   // Contiguous terrain continues beyond the flight camera's far plane: no scenery cutaways.
-  const rings = [82, 94, 104, 116, 130, 147, 168, 193, 225, 264, 310, 380], segments = 112;
+  const rings = [82,94,101,108,115,122,129,136,143,150,158,168,180,193,210,225,264,310,380], segments = 176;
   const terrainPositions: number[] = [], terrainIndices: number[] = [];
   for (const radius of rings) for (let i = 0; i < segments; i++) {
     const a = i / segments * TAU, x = Math.cos(a) * radius, z = Math.sin(a) * radius;
@@ -641,7 +1082,7 @@ function addHorizon(root: THREE.Group, p: Palette, existingTrees: TreeObstacle[]
   const terrainGeometry = new THREE.BufferGeometry();
   terrainGeometry.setAttribute("position", new THREE.Float32BufferAttribute(terrainPositions, 3)); terrainGeometry.setIndex(terrainIndices); terrainGeometry.computeVertexNormals();
   const normals = terrainGeometry.getAttribute("normal"), colors: number[] = [], uv: number[] = [];
-  const green = new THREE.Color("#bed391"), blue = new THREE.Color("#c7e3ff"), stone = new THREE.Color("#d0c4b1");
+  const green = new THREE.Color("#bec985"), blue = new THREE.Color("#8eb3e3"), stone = new THREE.Color("#d0c4b1");
   for (let i = 0; i < terrainPositions.length / 3; i++) {
     const x = terrainPositions[i * 3], z = terrainPositions[i * 3 + 2], radius = Math.hypot(x, z);
     const color = green.clone().lerp(blue, THREE.MathUtils.smoothstep(radius, 100, 235)).lerp(stone, Math.min(0.5, (1 - normals.getY(i)) * 1.8));
@@ -681,8 +1122,9 @@ function addHorizon(root: THREE.Group, p: Palette, existingTrees: TreeObstacle[]
     bark.setMatrixAt(trees, trunk.matrix);
     groves.setColorAt(trees++, canopyColors[Math.floor(scatter() * canopyColors.length)]);
   }
+  const hillsideTriangles = 2 * rings.indexOf(193) * segments;
   for (let i = 0; i < groves.count; i++) {
-    const t = 3 * Math.floor(scatter() * 14 * segments);
+    const t = 3 * Math.floor(scatter() * hillsideTriangles);
     const a = terrainIndices[t] * 3, b = terrainIndices[t + 1] * 3, c = terrainIndices[t + 2] * 3;
     const u = Math.sqrt(scatter()), v = scatter() * u;
     const at = (axis: number) => (1 - u) * terrainPositions[a + axis] + (u - v) * terrainPositions[b + axis] + v * terrainPositions[c + axis];
@@ -815,9 +1257,10 @@ export function addCollectibles(root: THREE.Group, items: CollectibleDefinition[
   const completeLeaf = mergeGeometries([leafGeometry, veinMesh.geometry], false)!;
   for (const item of items) {
     const pivot = new THREE.Group(); pivot.name = item.id; pivot.position.set(...item.position);
+    pivot.scale.setScalar(0.68);
     const leaf = new THREE.Mesh(completeLeaf, leafMaterial); leaf.rotation.z = -0.32; leaf.castShadow = true; pivot.add(leaf);
     const ring = new THREE.Mesh(new THREE.TorusGeometry(0.8, 0.027, 6, 40), ringMaterial); ring.rotation.x = -Math.PI / 2; ring.position.y = -0.65; pivot.add(ring);
-    root.add(pivot); pivots.push({ id: item.id, pivot });
+    root.add(pivot); pivots.push({ id: item.id, pivot, ring });
   }
   return pivots;
 }
@@ -862,7 +1305,7 @@ function addLakeLife(root: THREE.Group, p: Palette) {
     for (const side of [-1, 1]) batch.sphere(adult ? billRed : p.dark, [side * 0.078, 0.872, -0.68], [0.012, 0.012, 0.014]);
     batch.add(new THREE.ConeGeometry(0.11, 0.25, 6), coat, [0, 0.15, 0.44], [1, 1, 1], [Math.PI / 2, 0, 0]);
     batch.finish(swan);
-    if (!adult) swan.scale.setScalar(0.61);
+    swan.scale.setScalar(adult ? 0.66 : 0.4);
     const wake = new THREE.Mesh(new THREE.PlaneGeometry(1.1, 1.75), wakeMaterial);
     wake.rotation.x = -Math.PI / 2; wake.position.set(0, -0.065, 1.05); swan.add(wake); swan.userData.wake = wake;
     swan.userData.x = 6.3 + i * 0.72; swan.userData.z = 1.8 + i % 2 * 0.68; root.add(swan); life.push(swan);
@@ -957,7 +1400,7 @@ function addGroundShadows(root: THREE.Group, footprints: { x: number; z: number;
   batch.finish(root, false); plane.dispose();
 }
 
-function leafyFringeTexture() {
+export function leafyFringeTexture() {
   const canvas = document.createElement("canvas"); canvas.width = canvas.height = 256;
   const ctx = canvas.getContext("2d")!, rand = random(551);
   for (let branch = 0; branch < 9; branch++) {
@@ -978,9 +1421,7 @@ function leafyFringeTexture() {
   const map = new THREE.CanvasTexture(canvas); map.colorSpace = THREE.SRGBColorSpace; map.anisotropy = 4; return map;
 }
 
-function addAustralianFlag(root: THREE.Group, x: number, y: number, z: number, wind: { value: number }) {
-  const canvas = document.createElement("canvas"); canvas.width = 512; canvas.height = 256;
-  const ctx = canvas.getContext("2d")!;
+function drawNationalFlag(ctx: CanvasRenderingContext2D) {
   ctx.fillStyle = "#12365d"; ctx.fillRect(0, 0, 512, 256);
   ctx.save(); ctx.beginPath(); ctx.rect(0, 0, 256, 128); ctx.clip();
   ctx.strokeStyle = "#f4f2df"; ctx.lineWidth = 26;
@@ -998,6 +1439,17 @@ function addAustralianFlag(root: THREE.Group, x: number, y: number, z: number, w
     ctx.closePath(); ctx.fill();
   };
   star(128, 192, 30); star(385, 42, 19); star(331, 112, 19); star(443, 106, 19); star(385, 213, 19); star(414, 153, 12, 5);
+}
+
+export function addFlag(root: THREE.Group, x: number, y: number, z: number, wind: { value: number }, design: "national" | "aboriginal" = "national") {
+  const canvas = document.createElement("canvas"); canvas.width = 512; canvas.height = 256;
+  const ctx = canvas.getContext("2d")!;
+  if (design === "national") drawNationalFlag(ctx);
+  else {
+    ctx.fillStyle = "#171719"; ctx.fillRect(0, 0, 512, 128);
+    ctx.fillStyle = "#df2423"; ctx.fillRect(0, 128, 512, 128);
+    ctx.fillStyle = "#ffcd00"; ctx.beginPath(); ctx.arc(256, 128, 64, 0, TAU); ctx.fill();
+  }
   const map = new THREE.CanvasTexture(canvas); map.colorSpace = THREE.SRGBColorSpace; map.anisotropy = 4;
   const flagMaterial = new THREE.MeshStandardMaterial({ map, roughness: 0.9, side: THREE.DoubleSide });
   flagMaterial.onBeforeCompile = (shader) => {

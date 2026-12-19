@@ -18,7 +18,7 @@ function destination(plan: TownPlan) {
   };
   const items: CollectibleDefinition[] = plan.id === "canberra" ? collectibles :
     plan.leaves.map(([x, z], i) => ({ id: plan.id + "-leaf-" + i, position: [x, 0.9, z] }));
-  return { ...plan, airport, landmarks: [...plan.landmarks, airport], items };
+  return { ...plan, walkRadius: plan.walkRadius ?? 57, airport, landmarks: [...plan.landmarks, airport], items };
 }
 
 export const towns = [canberra, sydney, snowy, outback].map(destination);

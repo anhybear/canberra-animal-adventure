@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { daylight } from "./sky";
 import { Reflector } from "three/addons/objects/Reflector.js";
 import type { TownScenery } from "./regions";
 
@@ -55,6 +56,7 @@ export function reflectLake(renderer: THREE.WebGLRenderer, world: TownScenery, h
     shader: {
       uniforms: {
         textureMatrix: { value: null }, color: { value: null }, tDiffuse: { value: null },
+        sun: { value: daylight(harbour ? "sydney" : "canberra") },
         time: { value: 0 }, rippleMap: { value: null }, swimmer: { value: new THREE.Vector2(200, 200) },
       },
       vertexShader: `
@@ -68,6 +70,7 @@ export function reflectLake(renderer: THREE.WebGLRenderer, world: TownScenery, h
         }`,
       fragmentShader: `
         uniform sampler2D tDiffuse;
+        uniform vec3 sun;
         uniform sampler2D rippleMap;
         uniform float time;
         uniform vec2 swimmer;
@@ -78,17 +81,22 @@ export function reflectLake(renderer: THREE.WebGLRenderer, world: TownScenery, h
           vec2 p = point.xz * vec2(.062, .128);
           vec2 wave = vec2(texture2D(rippleMap, p + time * vec2(.013,.019)).r,
                            texture2D(rippleMap, p.yx * 1.52 + time * vec2(.022,-.013)).r) - .5;
-          float d = distance(swimmer, point.xz);
+          // Cross-wind chop breaks up reflections in the open harbour.
+          ${harbour ? `
+          vec2 swell = vec2(texture2D(rippleMap, p.yx * .47 + .006 * time).r,
+                            texture2D(rippleMap, p * .37 - .009 * time).r) - .5;
+          wave = wave * 1.13 + swell * .92;` : ""}
+          float d = distance(swimmer, point.xz) * 1.62;
           float wake = sin(15.0*d - 5.2*time) * smoothstep(.1,.68,d) * (1. - smoothstep(.7,2.65,d));
           wave.y += wake * .45;
-          vec2 coord = clamp(mirror.xy/mirror.w + wave * vec2(.018,.036), .001, .999);
+          vec2 coord = clamp(mirror.xy/mirror.w + wave * ${harbour ? "vec2(.021,.061)" : "vec2(.018,.036)"}, .001, .999);
           vec3 reflected = texture2D(tDiffuse, coord).rgb;
           float fresnel = pow(1. - max(0., viewDir.y), 3.);
           float variation = sin(point.x * .53 + point.z * 1.18) * .5 + .5;
-          vec3 water = ${harbour ? "mix(vec3(.012,.125,.26),vec3(.021,.247,.357),variation)" : "mix(vec3(.014,.208,.258),vec3(.041,.327,.325),variation)"};
-          vec3 color = mix(water, reflected, .23 + .51 * fresnel);
+          vec3 water = ${harbour ? "mix(vec3(.006,.068,.157),vec3(.012,.158,.228),.45 + .16 * variation + wave.x * .49)" : "mix(vec3(.014,.208,.258),vec3(.041,.327,.325),variation)"};
+          vec3 color = mix(water, reflected, ${harbour ? ".105 + .36" : ".23 + .51"} * fresnel);
           vec3 n = normalize(vec3(wave.x*.25, 1., wave.y*.27));
-          float light = max(0., dot(normalize(vec3(-.54,.77,.44)), reflect(-viewDir,n)));
+          float light = max(0., dot(sun, reflect(-viewDir,n)));
           color += vec3(1.,.93,.75) * (1.45*pow(light, 260.) + .11*pow(light, 15.));
           float spray = distance(point.xz, vec2(-7.65, 1.));
           float ripples = .5 + .5 * sin(17. * spray + 2.3 * wave.y - 5.5 * time);

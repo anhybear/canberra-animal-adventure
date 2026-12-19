@@ -9,6 +9,7 @@ export interface SaveData {
   unlockedLandmarks: string[];
   collectedBadges: string[];
   collectedItems: string[];
+  foundLeaves: string[];
   gumleafScore: number;
   cosmetics: string[];
   lastSpawn: [number, number, number];
@@ -22,7 +23,7 @@ export interface SaveData {
 
 export function createDefaultSave(): SaveData {
   return {
-    animal: null, unlockedLandmarks: [], collectedBadges: [], collectedItems: [],
+    animal: null, unlockedLandmarks: [], collectedBadges: [], collectedItems: [], foundLeaves: [],
     gumleafScore: 0, cosmetics: [], lastSpawn: [0, 0, 8], muted: false,
     town: "canberra", records: {}, photoStars: 0, flights: 0, skyRings: 0,
   };
@@ -39,9 +40,11 @@ export function loadSave(): SaveData {
     save.unlockedLandmarks = towns.flatMap(t => t.landmarks).filter(({ id }) => includes(parsed.unlockedLandmarks, id)).map(({ id }) => id);
     save.collectedBadges = save.unlockedLandmarks.map((id) => id + "-badge");
     save.collectedItems = current.items.filter(({ id }) => includes(parsed.collectedItems, id)).map(({ id }) => id);
+    // Older saves only remember which leaves are waiting to grow back.
+    save.foundLeaves = towns.flatMap(t => t.items).filter(({ id }) => includes(parsed.foundLeaves, id) || save.collectedItems.includes(id)).map(({ id }) => id);
     if (includes(parsed.cosmetics, "golden-scarf")) save.cosmetics.push("golden-scarf");
     const pos = parsed.lastSpawn;
-    if (current.id === (parsed.town ?? "canberra") && Array.isArray(pos) && pos.length === 3 && pos.every(Number.isFinite) && Math.hypot(pos[0], pos[2]) <= 57.01) {
+    if (current.id === (parsed.town ?? "canberra") && Array.isArray(pos) && pos.length === 3 && pos.every(Number.isFinite) && Math.hypot(pos[0], pos[2]) <= current.walkRadius + 0.01) {
       save.lastSpawn = [pos[0], 0, pos[2]];
     }
     const positive = (v?: number) => v && Number.isFinite(v) && v > 0 ? v : 0;

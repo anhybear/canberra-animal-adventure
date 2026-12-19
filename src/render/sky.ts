@@ -2,6 +2,13 @@ import * as THREE from "three";
 import type { TownId, TownScenery } from "./regions";
 import { reflectionMap } from "./world";
 
+// The specular path across the water must point towards the disc in the sky.
+export function daylight(region: TownId) {
+  return region === "outback" ? new THREE.Vector3(-0.73, 0.46, 0.47).normalize() :
+    region === "snowy" ? new THREE.Vector3(-0.64, 0.52, 0.62).normalize() :
+    region === "sydney" ? new THREE.Vector3(.42, .79, .32).normalize() : new THREE.Vector3(-.72, .65, .37).normalize();
+}
+
 // A seamless noise tile is cheaper than evaluating a hash at every octave on a tablet.
 export function addSky(scene: THREE.Scene, world: TownScenery, airport: THREE.Group, region: TownId = "canberra") {
   const snow = region === "snowy", red = region === "outback", coast = region === "sydney";
@@ -66,13 +73,12 @@ export function addSky(scene: THREE.Scene, world: TownScenery, airport: THREE.Gr
       `);
     };
   });
-  const sunDirection = red ? new THREE.Vector3(-0.73, 0.46, 0.47).normalize() :
-    snow ? new THREE.Vector3(-0.64, 0.52, 0.62).normalize() : new THREE.Vector3(-0.54, 0.77, 0.44).normalize();
+  const sunDirection = daylight(region);
   const material = new THREE.ShaderMaterial({
     depthWrite: false,
     side: THREE.BackSide,
     uniforms: { noiseMap: { value: noise }, time, sun: { value: sunDirection },
-      horizon: { value: new THREE.Color(horizon) }, coverage: { value: red ? 0.55 : snow ? 0.39 : 0.44 } },
+      horizon: { value: new THREE.Color(horizon) }, coverage: { value: red ? 0.59 : snow ? 0.42 : coast ? 0.52 : 0.49 } },
     vertexShader: `
       varying vec3 ray;
       void main() {
@@ -97,22 +103,28 @@ export function addSky(scene: THREE.Scene, world: TownScenery, airport: THREE.Gr
         vec3 r = normalize(ray);
         float up = max(0., r.y);
         float sunlight = max(0., dot(r, sun));
-        vec3 col = mix(horizon, vec3(.115,.495,.85), smoothstep(-.04,.32,up));
-        col = mix(col,vec3(.018,.155,.51),smoothstep(.19,.86,up));
+        vec3 col = mix(horizon, vec3(.071,.368,.762), smoothstep(-.065,.32,up));
+        col = mix(col,vec3(.016,.115,.414),smoothstep(.16,.89,up));
         col += vec3(1.,.86,.63) * (.21*pow(sunlight,9.) + .52*pow(sunlight,160.) + 1.45*smoothstep(.9994,.9998,sunlight));
         if(up > .005) {
-          vec2 p = r.xz * vec2(3.25,4.3) / (up + .115) + vec2(.082*time,5.3);
+          vec2 p = r.xz * vec2(2.26,3.3) / (up + .104) + vec2(.052*time,5.3);
+          // Uneven banks of cumulus with a bright sunward edge, and a
+          // fading horizon. Warp the noise grid so the cells don't line up.
+          float curl = texture2D(noiseMap, (p.yx * .52 + 3.8) / 256.).r;
+          p += vec2(.96, .69) * curl;
           float n = clouds(p);
-          float cover = smoothstep(coverage,coverage+.21,n) * smoothstep(.01,.15,up);
-          float lit = texture2D(noiseMap, (p + sun.xz * .32) / 256.).r;
-          vec3 cloud = mix(vec3(.57,.69,.82),vec3(1.14,1.085,1.),smoothstep(.46,.75,n + up*.12 + (.5-lit)*.25));
+          float cover = smoothstep(coverage,coverage+.18,n) * smoothstep(.035,.18,up);
+          float lit = texture2D(noiseMap, (p + sun.xz * .44) / 256.).r;
+          vec3 cloud = mix(vec3(.53,.67,.79),vec3(1.1,1.065,1.),smoothstep(.40,.73,n + up*.16 + (.5-lit)*.41));
           col = mix(col, cloud, cover);
         }
         if (up < .32 && ${region === "canberra" ? "true" : "false"}) {
           vec2 az = normalize(r.xz);
-          float ridge = .112 + clouds(az * 4.4) * .168 + .047 * (clouds(az * 22.) - .5);
-          vec3 haze = mix(vec3(.74,.86,.91),vec3(.47,.66,.78),smoothstep(.01,.27,up));
-          col = mix(col, haze, 1. - smoothstep(ridge-.002,ridge+.002,up));
+          float ridge = .101 + clouds(az * 4.4) * .161 + .026 * (clouds(az * 22.) - .5);
+          float spur = .10 + clouds(az.yx * 7.9) * .12;
+          vec3 haze = mix(horizon,vec3(.28,.47,.62),smoothstep(.04,.24,up));
+          col = mix(col, haze, .75 * (1. - smoothstep(ridge-.005,ridge+.005,up)));
+          col = mix(col, haze*vec3(.77,.90,.96), .67 * (1. - smoothstep(spur-.004,spur+.005,up)));
         }
         gl_FragColor = vec4(col,1.);
         #include <colorspace_fragment>
@@ -162,8 +174,8 @@ export function addSky(scene: THREE.Scene, world: TownScenery, airport: THREE.Gr
   mist.visible = false;
   scene.add(mist);
   const fog = scene.fog = new THREE.Fog(horizon, 36, 198);
-  const hemi = new THREE.HemisphereLight(snow ? "#aecffc" : "#d5ebff", red ? "#e29a61" : snow ? "#c1d3e9" : "#dfc397", snow ? 1.46 : 1.61);
-  const sun = new THREE.DirectionalLight(red ? "#ffd09b" : snow ? "#fff8e7" : "#fff0d2", red ? 2.95 : snow ? 2.18 : 2.35);
+  const hemi = new THREE.HemisphereLight(snow ? "#aecffc" : "#d5ebff", red ? "#e29a61" : snow ? "#c1d3e9" : "#dfc397", snow ? 1.46 : region === "canberra" ? 1.32 : 1.61);
+  const sun = new THREE.DirectionalLight(red ? "#ffd09b" : snow ? "#fff8e7" : "#fff0d2", red ? 2.95 : snow ? 2.18 : coast ? 2.14 : 2.76);
   sun.castShadow = true;
   sun.shadow.mapSize.set(2048, 2048);
   Object.assign(sun.shadow.camera, { left: -32, right: 32, top: 32, bottom: -32, near: 1, far: 125 });
@@ -171,8 +183,8 @@ export function addSky(scene: THREE.Scene, world: TownScenery, airport: THREE.Gr
   sun.shadow.normalBias = 0.024;
   sun.shadow.bias = -0.00023;
   sun.shadow.radius = 2;
-  const rim = new THREE.DirectionalLight("#caeaff", 0.46);
-  rim.position.set(10, 8, -18);
+  const rim = new THREE.DirectionalLight("#caeaff", coast ? .70 : .46);
+  rim.position.set(coast ? -12 : 10, 8, coast ? -7 : -18);
   scene.add(hemi, sun, sun.target, rim);
   return (elapsed: number, camera: THREE.PerspectiveCamera, clouds = 0, cockpit = true) => {
     time.value = elapsed;
@@ -181,7 +193,7 @@ export function addSky(scene: THREE.Scene, world: TownScenery, airport: THREE.Gr
     mist.material.uniforms.depth.value = cockpit ? 3 : Math.max(19, 17 / camera.aspect) + 13;
     const altitude = THREE.MathUtils.smoothstep(camera.position.y, 6, 23);
     fog.near = 36 + altitude * 21;
-    fog.far = (snow ? 242 : red ? 254 : 194) + altitude * 69;
+    fog.far = (snow ? 242 : red ? 254 : coast ? 232 : 218) + altitude * 69;
     sky.position.copy(camera.position);
     // Follow the action, keeping the available shadow texels close to the animal.
     sun.target.position.set(Math.round(camera.position.x), 0, Math.round(camera.position.z));

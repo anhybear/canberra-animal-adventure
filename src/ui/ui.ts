@@ -186,7 +186,9 @@ export function createUI(root: HTMLElement, game: GameApp) {
       button.classList.toggle("found", unlocked);
       button.querySelector("span")!.innerHTML = icon(unlocked ? "tick" : button.dataset.place === town.airport.id ? "plane" : "star");
     });
-    get("map-help").textContent = state.badgeCount() === town.landmarks.length ? "All six badges! Your golden scarf is on." :
+    const found = state.leafCount();
+    get("map-help").textContent = state.badgeCount() === town.landmarks.length ?
+      (found === town.items.length ? "All six badges and every gumleaf found!" : "Leaf hunt · " + found + "/" + town.items.length + " found. Follow the arrows!") :
       state.save.cosmetics.includes("golden-scarf") ? "Pick a place to follow the arrows." : "Pick a place. Six local badges earn a golden scarf!";
     get("best-time").textContent = best ? state.animalDefinition.name + " best · " + best.toFixed(1) + " s" : "Race through " + town.raceRoute.length + " rings";
     get("best-photo").textContent = photoStars ? "Best photo · " + photoStars + " / 3 stars" : "Take a photo as a plane lands";
@@ -444,7 +446,7 @@ export function createUI(root: HTMLElement, game: GameApp) {
     const goal = game.destination;
     arrow.hidden = !goal;
     if (goal) arrow.style.transform = "rotate(" + goal.direction + "rad)";
-    setText(target, goal?.name ?? "All badges!");
+    setText(target, goal?.name ?? "All found!");
     setText(distance, goal ? goal.distance + " m" : "");
     setText(count, state.badgeCount() + "/" + state.town.landmarks.length);
     if (lastScore !== save.gumleafScore || lastBadges !== save.unlockedLandmarks.length) {

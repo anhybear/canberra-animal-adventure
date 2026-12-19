@@ -46,10 +46,14 @@ test("renders the animal, follows a drag, collects a leaf, pauses and protects s
   await page.mouse.move(point.x, point.y);
   await page.mouse.down();
   await page.mouse.move(point.x, point.y - 135, { steps: 4 });
-  const dragged = await frame(page, 1160);
+  const walking = await frame(page, 1000);
+  expect(start.player.z - walking.player.z).toBeGreaterThan(2.4);
+  expect(start.player.z - walking.player.z).toBeLessThan(3);
+  expect(walking.progress.gumleaves).toBe(0);
+  const dragged = await frame(page, 1180);
   await page.mouse.up();
   expect(dragged.player.z).toBeLessThan(start.player.z - 4);
-  expect(dragged.progress.gumleaves).toBe(1);
+  expect(dragged.progress).toMatchObject({ gumleaves: 1, uniqueLeaves: 1 });
   await press(page, "menu");
   const paused = await frame(page, 2500);
   expect(paused.mode).toBe("map");
@@ -81,11 +85,11 @@ test("touch and keyboard steer a koala to a tree, then the jaguar pounces into t
     const x = box.x + box.width / 2, y = box.y + box.height / 2;
     await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
     await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: x + 46, y }] });
-    await frame(page, 1070);
+    await frame(page, 2140);
     await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
   } else {
     await page.keyboard.down("d");
-    await frame(page, 1070);
+    await frame(page, 2140);
     await page.keyboard.up("d");
   }
   const tree = await frame(page, 250);
@@ -104,7 +108,9 @@ test("touch and keyboard steer a koala to a tree, then the jaguar pounces into t
   await frame(page, 200);
   await page.keyboard.press("Space");
   expect((await frame(page, 90)).player.crouching).toBe(true);
-  expect((await frame(page, 380)).player.y).toBeGreaterThan(1.1);
+  const pounce = await frame(page, 330);
+  expect(pounce.player.y).toBeGreaterThan(0.75);
+  expect(pounce.player.y).toBeLessThan(1);
   const swim = await frame(page, 1050);
   expect(swim.player.swimming).toBe(true);
   expect(swim.progress.gumleaves).toBe(3);
@@ -251,7 +257,34 @@ test("upgrades an existing five-badge save and awards the last badge at the airp
   const result = await frame(page, 100);
   expect(result.progress).toMatchObject({ gumleaves: 41, goldenScarf: true, landmarks: 6 });
   expect(result.bestTimes).toEqual({ koala: 16.7, jaguar: 9.3 });
+  expect(result.target.name).toBe("Leaf 1/14");
   await expect(page.locator("[data-toast-title]")).toHaveText("Golden scarf!");
+});
+
+test("the last unique gumleaf completes a town even after a reload and regrowth", async ({ page }) => {
+  await page.evaluate(key => {
+    const { town } = window.__canberraGame!.state;
+    localStorage.setItem(key, JSON.stringify({
+      animal: "koala", lastSpawn: [0, 0, 8], gumleafScore: 30,
+      unlockedLandmarks: town.landmarks.map(l => l.id), cosmetics: ["golden-scarf"],
+      foundLeaves: town.items.slice(2).map(item => item.id),
+      collectedItems: [town.items[1].id],
+    }));
+  }, saveKey);
+  await load(page);
+  const ready = await frame(page, 16000);
+  expect(ready.target.name).toBe("Leaf 14/14");
+  expect(ready.progress.uniqueLeaves).toBe(13);
+  await page.keyboard.down("ArrowUp");
+  const done = await frame(page, 2180);
+  await page.keyboard.up("ArrowUp");
+  expect(done.progress).toMatchObject({ gumleaves: 31, uniqueLeaves: 14 });
+  expect(done.target).toBeNull();
+  await expect(page.locator("[data-toast-title]")).toHaveText("Leaf hunt complete!");
+  await load(page);
+  expect((await frame(page, 200)).progress.uniqueLeaves).toBe(14);
+  await press(page, "menu");
+  await expect(page.locator("[data-map-help]")).toContainText("every gumleaf");
 });
 
 test("flies a round trip through the three regions and keeps the passport offline", async ({ page, context }) => {
@@ -278,6 +311,47 @@ test("flies a round trip through the three regions and keeps the passport offlin
       expect(landed.flight).toMatchObject({ phase: "parked", rings: 6 });
       expect(landed.stamps).toContain(town);
       await press(page, "explore");
+      if (town === "sydney") {
+        const { bridge, stairs, wet } = await page.evaluate(() => {
+          const world = Reflect.get(window.__canberraGame!, "world");
+          return {
+            bridge: [1, -4.5, -10, -28, -46, -50.5, -55].map(z => world.groundHeight(-25, z)),
+            stairs: [-10.85, -12.75, -14.65].map(z => world.groundHeight(16, z)),
+            wet: [-25, -20].map(x => world.isWater(x, -28)),
+          };
+        });
+        const [near, up, start, deck, end, down, far] = bridge;
+        expect(deck).toBeGreaterThan(3);
+        expect([start, end]).toEqual([deck, deck]);
+        expect(up).toBeCloseTo((near + deck) / 2);
+        expect(down).toBeCloseTo((far + deck) / 2);
+        expect(wet).toEqual([false, true]);
+        expect(stairs[0]).toBeLessThan(stairs[1]);
+        expect(stairs[1]).toBeLessThan(stairs[2]);
+        // The old circular boundary turned the jaguar sideways halfway down the far ramp.
+        await page.evaluate(() => {
+          const game = window.__canberraGame!;
+          Object.assign(game.state.player!.position, { x: -25, z: 1.5 });
+          game.state.player!.heading = Math.PI;
+          Reflect.set(game, "yaw", 0);
+          Reflect.set(game, "nextTurn", null);
+        });
+        await page.keyboard.down("ArrowUp");
+        const north = await frame(page, 9400);
+        await page.keyboard.up("ArrowUp");
+        expect(north.player.x).toBeCloseTo(-25);
+        expect(north.player.z).toBeLessThan(-55);
+        expect(north.player.swimming).toBe(false);
+        await load(page);
+        expect((await frame(page, 100)).player.z).toBeLessThan(-54);
+      }
+      if (town === "canberra") {
+        const wet = await page.evaluate(() => {
+          const world = Reflect.get(window.__canberraGame!, "world");
+          return [[18.8, 4], [18.8, 1.9], [17, 4]].map(([x, z]) => world.isWater(x, z));
+        });
+        expect(wet).toEqual([false, false, true]);
+      }
       if (town !== "canberra") {
         await press(page, "quick-ride");
         const ride = await frame(page, 200);

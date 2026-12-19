@@ -9,6 +9,7 @@ export interface TownPlan {
   name: string;
   code: string;
   raceName: string;
+  walkRadius?: number;
   landmarks: LandmarkDefinition[];
   raceRoute: [number, number][];
   leaves: [number, number][];

@@ -28,6 +28,10 @@ export class GameState {
     return town.landmarks.filter(l => this.save.unlockedLandmarks.includes(l.id)).length;
   }
 
+  leafCount() {
+    return this.town.items.filter(item => this.save.foundLeaves.includes(item.id)).length;
+  }
+
   // Keep the departure save intact until the player touches down or exits to explore.
   arrive(town: Town) {
     this.save.town = town.id;
@@ -70,7 +74,7 @@ export class GameState {
     if (!this.player) return;
     const { x, z } = this.player.position;
     for (const landmark of this.town.landmarks) {
-      if (Math.hypot(landmark.position[0] - x, landmark.position[2] - z) > landmark.radius) continue;
+      if (Math.hypot(landmark.position[0] - x, landmark.position[2] - z) > landmark.radius * 0.8) continue;
       if (this.target === landmark) this.target = null;
       if (this.save.unlockedLandmarks.includes(landmark.id)) continue;
       this.save.unlockedLandmarks.push(landmark.id);
@@ -88,11 +92,13 @@ export class GameState {
     const { x, z } = this.player.position;
     for (const item of this.town.items) {
       if (this.save.collectedItems.includes(item.id)) continue;
-      if (Math.hypot(item.position[0] - x, item.position[2] - z) > 1.85) continue;
+      if (Math.hypot(item.position[0] - x, item.position[2] - z) > 1.2) continue;
       this.save.collectedItems.push(item.id);
+      const firstVisit = !this.save.foundLeaves.includes(item.id);
+      if (firstVisit) this.save.foundLeaves.push(item.id);
       this.save.gumleafScore++;
       this.persist();
-      return item;
+      return { ...item, completedHunt: firstVisit && this.leafCount() === this.town.items.length };
     }
   }
 
@@ -102,7 +108,10 @@ export class GameState {
   }
 
   getObjective() {
-    return this.target ?? this.town.landmarks.find((landmark) => !this.save.unlockedLandmarks.includes(landmark.id));
+    const place = this.target ?? this.town.landmarks.find(landmark => !this.save.unlockedLandmarks.includes(landmark.id));
+    if (place) return place;
+    const leaf = this.town.items.find(item => !this.save.foundLeaves.includes(item.id));
+    if (leaf) return { position: leaf.position, shortName: "Leaf " + (this.leafCount() + 1) + "/" + this.town.items.length };
   }
 
   startRace() {

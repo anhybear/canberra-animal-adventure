@@ -81,7 +81,7 @@ export function createEffects(scene: THREE.Scene, { colliders, groundHeight }: T
       const h = Math.max(0, root.position.y - ground);
       pad.visible = root.visible && root.position.y >= ground - 0.12 && h < 2;
       if (!pad.visible) return;
-      pad.scale.set(1.95 + h, 1, (id === "koala" ? 2.2 : 3.6) + h);
+      pad.scale.set(1.95 * root.scale.x + h, 1, (id === "koala" ? 2.2 : 3.6) * root.scale.z + h);
       pad.position.set(root.position.x, ground + 0.015, root.position.z);
       pad.rotation.y = root.rotation.y;
       pad.material.opacity = 0.66 * Math.exp(-2 * h);

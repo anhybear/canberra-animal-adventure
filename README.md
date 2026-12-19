@@ -17,6 +17,8 @@ Drag your animal or use the stick to move. Swipe the scenery to turn the camera.
 
 Tap the map to choose a landmark, switch animals or start a race. Follow the nine rings and beat each animal’s best time in that town. Visit all six landmarks in any one town to unlock a golden scarf.
 
+After six badges, follow the arrows to find all 14 gumleaves in that town. A gold ring marks a leaf you haven’t found yet. Leaves grow back and still score points, but each spot counts once towards the hunt. Your progress travels with you.
+
 | Destination | Things to try | Race |
 | --- | --- | --- |
 | Canberra | Watch a landing, cross the lake and look for balloons | Bridge Dash |

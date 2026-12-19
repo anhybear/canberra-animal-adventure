@@ -6,6 +6,7 @@ export interface AnimalDefinition {
   skill: string;
   color: string;
   accent: string;
+  scale: number;
   speed: number;
   dash: number;
 }
@@ -25,8 +26,8 @@ export interface CollectibleDefinition {
 }
 
 export const animals: AnimalDefinition[] = [
-  { id: "koala", name: "Koala", skill: "Hop", color: "#939aa0", accent: "#eef2ec", speed: 5.6, dash: 10.2 },
-  { id: "jaguar", name: "Jaguar", skill: "Pounce", color: "#d99743", accent: "#2a1a12", speed: 10.4, dash: 17 },
+  { id: "koala", name: "Koala", skill: "Hop", color: "#939aa0", accent: "#eef2ec", scale: 0.5, speed: 5.6, dash: 10.2 },
+  { id: "jaguar", name: "Jaguar", skill: "Pounce", color: "#d99743", accent: "#2a1a12", scale: 0.6, speed: 10.4, dash: 17 },
 ];
 
 export const airportSpot: LandmarkDefinition = {
