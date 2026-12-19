@@ -1,4 +1,5 @@
-import { animals, collectibles, landmarks, raceRoute, type AnimalId, type LandmarkDefinition } from "../assets/manifest";
+import { animals, type AnimalId, type LandmarkDefinition } from "../assets/manifest";
+import { townById, type Town } from "../render/towns";
 import { createDefaultSave, loadSave, saveGame } from "./save";
 
 function createPlayer(animal: AnimalId, [x, , z]: [number, number, number]) {
@@ -20,6 +21,27 @@ export class GameState {
   player = this.save.animal ? createPlayer(this.save.animal, this.save.lastSpawn) : null;
   target: LandmarkDefinition | null = null;
   race: { next: number; seconds: number } | null = null;
+
+  get town() { return townById(this.save.town); }
+  get bestTimes() { return this.save.records[this.save.town] ??= { koala: 0, jaguar: 0 }; }
+  badgeCount(town = this.town) {
+    return town.landmarks.filter(l => this.save.unlockedLandmarks.includes(l.id)).length;
+  }
+
+  // Keep the departure save intact until the player touches down or exits to explore.
+  arrive(town: Town) {
+    this.save.town = town.id;
+    this.save.collectedItems = [];
+    this.visit(town.airport, -Math.PI / 2);
+  }
+
+  visit(landmark: LandmarkDefinition, heading: number) {
+    if (!this.player) return;
+    this.target = null;
+    this.race = null;
+    this.player = createPlayer(this.player.animal, landmark.position);
+    this.player.heading = heading;
+  }
 
   get animalDefinition() {
     return animals.find((animal) => animal.id === this.player?.animal) ?? animals[0];
@@ -47,13 +69,13 @@ export class GameState {
   updateDiscovery() {
     if (!this.player) return;
     const { x, z } = this.player.position;
-    for (const landmark of landmarks) {
+    for (const landmark of this.town.landmarks) {
       if (Math.hypot(landmark.position[0] - x, landmark.position[2] - z) > landmark.radius) continue;
       if (this.target === landmark) this.target = null;
       if (this.save.unlockedLandmarks.includes(landmark.id)) continue;
       this.save.unlockedLandmarks.push(landmark.id);
       this.save.collectedBadges.push(landmark.id + "-badge");
-      if (this.save.unlockedLandmarks.length === landmarks.length && !this.save.cosmetics.includes("golden-scarf")) {
+      if (!this.save.cosmetics.includes("golden-scarf") && this.badgeCount() === this.town.landmarks.length) {
         this.save.cosmetics.push("golden-scarf");
       }
       this.persist();
@@ -64,7 +86,7 @@ export class GameState {
   collectNearbyItem() {
     if (!this.player) return;
     const { x, z } = this.player.position;
-    for (const item of collectibles) {
+    for (const item of this.town.items) {
       if (this.save.collectedItems.includes(item.id)) continue;
       if (Math.hypot(item.position[0] - x, item.position[2] - z) > 1.85) continue;
       this.save.collectedItems.push(item.id);
@@ -80,7 +102,7 @@ export class GameState {
   }
 
   getObjective() {
-    return this.target ?? landmarks.find((landmark) => !this.save.unlockedLandmarks.includes(landmark.id));
+    return this.target ?? this.town.landmarks.find((landmark) => !this.save.unlockedLandmarks.includes(landmark.id));
   }
 
   startRace() {
@@ -96,12 +118,13 @@ export class GameState {
     if (!race || !player) return;
     if (race.seconds === 0 && Math.hypot(player.velocity.x, player.velocity.z) < 0.1) return;
     race.seconds += dt;
+    const { raceRoute } = this.town;
     const [x, z] = raceRoute[race.next];
     if (Math.hypot(player.position.x - x, player.position.z - z) > 2.65) return;
     if (++race.next < raceRoute.length) return "gate";
-    const last = this.save.bestTimes[player.animal];
+    const last = this.bestTimes[player.animal];
     const best = !last || race.seconds < last;
-    if (best) this.save.bestTimes[player.animal] = race.seconds;
+    if (best) this.bestTimes[player.animal] = race.seconds;
     this.race = null;
     this.persist();
     return best ? "best" : "finish";

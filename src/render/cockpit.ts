@@ -3,6 +3,7 @@ import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.j
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 
 export interface CockpitData {
+  route?: string;
   /** World metres per second, shown as km/h. */
   speed: number;
   /** Metres above the ground. */
@@ -306,7 +307,7 @@ function drawTape(ctx: CanvasRenderingContext2D, value: number, x: number, label
 function drawNavigation(ctx: CanvasRenderingContext2D, data: CockpitData) {
   const heading = ((degrees(data.yaw) % 360) + 360) % 360;
   ctx.fillStyle = "#081b25"; ctx.fillRect(0, 0, 384, 384);
-  ctx.font = "bold 19px monospace"; ctx.fillStyle = "#b1dfcd"; ctx.textAlign = "left"; ctx.fillText("CANBERRA", 15, 28);
+  ctx.font = "bold 19px monospace"; ctx.fillStyle = "#b1dfcd"; ctx.textAlign = "left"; ctx.fillText(data.route ?? "CANBERRA", 15, 28);
   ctx.textAlign = "right"; ctx.fillText("HDG " + String(Math.round(heading) % 360).padStart(3, "0"), 369, 28);
   const cx = 192, cy = 209;
   ctx.strokeStyle = "#244c58"; ctx.lineWidth = 2;

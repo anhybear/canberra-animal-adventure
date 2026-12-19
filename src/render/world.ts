@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
-import { collectibles, landmarks } from "../assets/manifest";
+import { collectibles, landmarks, type CollectibleDefinition } from "../assets/manifest";
 
 export interface CollectibleObject { id: string; pivot: THREE.Object3D }
 export type Collider =
@@ -12,7 +12,6 @@ export interface WorldBuild {
   ground: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
   water: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
   landmarkBeacons: Map<string, THREE.Object3D>;
-  collectiblePivots: CollectibleObject[];
   colliders: Collider[];
   treeObstacles: TreeObstacle[];
   balloons: THREE.Group[];
@@ -20,7 +19,7 @@ export interface WorldBuild {
   update: (elapsed: number, aerial?: boolean, player?: { x: number; z: number }) => void;
 }
 
-type V3 = [number, number, number];
+export type V3 = [number, number, number];
 const TAU = Math.PI * 2;
 const suburbanRoutes: Array<Array<[number, number]>> = [
   [[28, -39], [28, -51], [12, -67], [-9, -75], [-38, -62], [-62, -31], [-72, -7], [-63, 29], [-48, 48], [-28, 65], [11, 72], [28, 60], [28, 42]],
@@ -68,12 +67,12 @@ function terrainHeight(x: number, z: number) {
   return Math.max(0, ridge) * fade * runwayClearance - 0.06;
 }
 
-function random(seed = 9) {
+export function random(seed = 9) {
   let value = seed;
   return () => { value = (Math.imul(value, 1664525) + 1013904223) >>> 0; return value / 4294967296; };
 }
 
-function texture(kind: "grass" | "stone" | "water"): THREE.CanvasTexture {
+export function texture(kind: "grass" | "stone" | "water"): THREE.CanvasTexture {
   const canvas = document.createElement("canvas");
   canvas.width = canvas.height = 256;
   const ctx = canvas.getContext("2d")!;
@@ -118,7 +117,7 @@ function texture(kind: "grass" | "stone" | "water"): THREE.CanvasTexture {
 }
 
 /** Bake static details once, keeping architecture and hundreds of trees to a few draws. */
-class Scenery {
+export class Scenery {
   private pieces = new Map<string, { material: THREE.Material; geometries: THREE.BufferGeometry[] }>();
   constructor(private cellSize = 0) {}
   private transform = new THREE.Object3D();
@@ -193,13 +192,12 @@ const cylinder = new THREE.CylinderGeometry(0.8, 1, 1, 10);
 const branch = new THREE.CylinderGeometry(0.8, 1, 1, 6);
 const leafCard = new THREE.PlaneGeometry(1, 1);
 const canopyColors = ["#738b62", "#92a26c", "#afbc81", "#648775"].map((color) => new THREE.Color(color));
-function material(color: string, roughness = 0.85) { return new THREE.MeshStandardMaterial({ color, roughness }); }
+export function material(color: string, roughness = 0.85) { return new THREE.MeshStandardMaterial({ color, roughness }); }
 
 export function createWorld(): WorldBuild {
   const root = new THREE.Group(); root.name = "Canberra park";
   const staticWorld = new Scenery();
   const landmarkBeacons = new Map<string, THREE.Object3D>();
-  const collectiblePivots: CollectibleObject[] = [];
   const treeObstacles: TreeObstacle[] = [];
   const wind = { value: 0 };
   const grassMap = texture("grass"); grassMap.repeat.set(208, 208);
@@ -235,12 +233,11 @@ export function createWorld(): WorldBuild {
   addParkDetails(staticWorld, palette);
   addHorizon(root, palette, treeObstacles);
   staticWorld.finish(root);
-  addCollectibles(root, collectiblePivots);
   const life = addLakeLife(root, palette);
   const balloons = addBalloons(root, palette);
   const updateTraffic = addTraffic(root);
   return {
-    root, ground, water, landmarkBeacons, collectiblePivots, treeObstacles, balloons, asphaltMap,
+    root, ground, water, landmarkBeacons, treeObstacles, balloons, asphaltMap,
     colliders: [
       { kind: "box", id: "parliament-building", center: [0, -28], halfSize: [4.7, 3.35] },
       { kind: "circle", id: "questacon-building", center: [-24, -10], radius: 3.25 },
@@ -281,22 +278,25 @@ type Palette = Record<
 function lakeShape(scale = 1) {
   return new THREE.Shape(shoreline.map((p) => new THREE.Vector2(p.x * scale, -p.z * scale)));
 }
+export function reflectionMap(ground = "#547d70", horizon = "#d5e6d8") {
+  const reflectionCanvas = document.createElement("canvas"); reflectionCanvas.width = 512; reflectionCanvas.height = 256;
+  const context = reflectionCanvas.getContext("2d")!;
+  const gradient = context.createLinearGradient(0, 0, 0, 256);
+  gradient.addColorStop(0, "#5399ce"); gradient.addColorStop(0.4, "#b6ddeb"); gradient.addColorStop(0.51, horizon); gradient.addColorStop(0.62, ground); gradient.addColorStop(1, ground);
+  context.fillStyle = gradient; context.fillRect(0, 0, 512, 256);
+  context.fillStyle = "rgba(255,255,241,.6)";
+  for (let i = 0; i < 16; i++) { context.beginPath(); context.ellipse((i * 97) % 512, 37 + (i * 31) % 73, 15 + (i % 3) * 12, 2.5 + i % 4, -0.1, 0, TAU); context.fill(); }
+  const reflection = new THREE.CanvasTexture(reflectionCanvas); reflection.mapping = THREE.EquirectangularReflectionMapping; reflection.colorSpace = THREE.SRGBColorSpace;
+  return reflection;
+}
 function addLake(root: THREE.Group, batch: Scenery, p: Palette, normal: THREE.Texture) {
   const shore = new THREE.Mesh(new THREE.ShapeGeometry(lakeShape(1.035)), p.sand);
   shore.rotation.x = -Math.PI / 2; shore.position.y = 0.012; shore.receiveShadow = true; root.add(shore);
   const waterGeometry = new THREE.ShapeGeometry(lakeShape());
   const uv = waterGeometry.getAttribute("uv");
   for (let i = 0; i < uv.count; i++) uv.setXY(i, (uv.getX(i) + 40) / 80, (uv.getY(i) + 7) / 14);
-  const reflectionCanvas = document.createElement("canvas"); reflectionCanvas.width = 512; reflectionCanvas.height = 256;
-  const context = reflectionCanvas.getContext("2d")!;
-  const gradient = context.createLinearGradient(0, 0, 0, 256);
-  gradient.addColorStop(0, "#5399ce"); gradient.addColorStop(0.4, "#b6ddeb"); gradient.addColorStop(0.51, "#d5e6d8"); gradient.addColorStop(0.62, "#708a73"); gradient.addColorStop(1, "#547d70");
-  context.fillStyle = gradient; context.fillRect(0, 0, 512, 256);
-  context.fillStyle = "rgba(255,255,241,.6)";
-  for (let i = 0; i < 16; i++) { context.beginPath(); context.ellipse((i * 97) % 512, 37 + (i * 31) % 73, 15 + (i % 3) * 12, 2.5 + i % 4, -0.1, 0, TAU); context.fill(); }
-  const reflection = new THREE.CanvasTexture(reflectionCanvas); reflection.mapping = THREE.EquirectangularReflectionMapping; reflection.colorSpace = THREE.SRGBColorSpace;
   const water = new THREE.Mesh(waterGeometry, new THREE.MeshStandardMaterial({
-    color: "#559c9f", roughness: 0.23, metalness: 0.36, envMap: reflection, envMapIntensity: 0.7, bumpMap: normal, bumpScale: 0.22,
+    color: "#559c9f", roughness: 0.23, metalness: 0.36, envMap: reflectionMap(), envMapIntensity: 0.7, bumpMap: normal, bumpScale: 0.22,
   }));
   water.rotation.x = -Math.PI / 2; water.position.y = 0.055; water.receiveShadow = true; root.add(water);
   const rand = random(7);
@@ -793,7 +793,8 @@ function addHorizon(root: THREE.Group, p: Palette, existingTrees: TreeObstacle[]
   addGroundShadows(root, [...existingTrees, ...shadows]);
 }
 
-function addCollectibles(root: THREE.Group, pivots: CollectibleObject[]) {
+export function addCollectibles(root: THREE.Group, items: CollectibleDefinition[]) {
+  const pivots: CollectibleObject[] = [];
   const shape = new THREE.Shape(); shape.moveTo(0, -0.66);
   shape.bezierCurveTo(-0.42, -0.12, -0.4, 0.35, 0.13, 0.76);
   shape.bezierCurveTo(0.25, 0.27, 0.47, -0.21, 0, -0.66);
@@ -812,12 +813,13 @@ function addCollectibles(root: THREE.Group, pivots: CollectibleObject[]) {
     geometry.setAttribute("color", new THREE.BufferAttribute(colors, 3));
   }
   const completeLeaf = mergeGeometries([leafGeometry, veinMesh.geometry], false)!;
-  for (const item of collectibles) {
+  for (const item of items) {
     const pivot = new THREE.Group(); pivot.name = item.id; pivot.position.set(...item.position);
     const leaf = new THREE.Mesh(completeLeaf, leafMaterial); leaf.rotation.z = -0.32; leaf.castShadow = true; pivot.add(leaf);
     const ring = new THREE.Mesh(new THREE.TorusGeometry(0.8, 0.027, 6, 40), ringMaterial); ring.rotation.x = -Math.PI / 2; ring.position.y = -0.65; pivot.add(ring);
     root.add(pivot); pivots.push({ id: item.id, pivot });
   }
+  return pivots;
 }
 
 function addLakeLife(root: THREE.Group, p: Palette) {
@@ -912,7 +914,7 @@ function addBalloons(root: THREE.Group, p: Palette) {
   return balloons;
 }
 
-function surfaceTexture(kind: "bark" | "pavers" | "asphalt") {
+export function surfaceTexture(kind: "bark" | "pavers" | "asphalt") {
   const canvas = document.createElement("canvas"); canvas.width = canvas.height = 256;
   const ctx = canvas.getContext("2d")!, rand = random(kind === "bark" ? 443 : 312);
   ctx.fillStyle = kind === "bark" ? "#b4ae96" : kind === "pavers" ? "#d2cbb6" : "#b7bdb8";

@@ -213,6 +213,11 @@ button, .dark { gap: 0.4em; }
 .action.ready { box-shadow: 0 0 0 6px #ffdb5cba, 0 7px 0 #075c54; }
 .hint, .toast, .race-info { position: absolute; left: 50%; transform: translateX(-50%); }
 .hint { bottom: calc(var(--bottom) + 7px); padding: 9px 20px; font-size: clamp(15px, 2.2vmin, 19px); text-align: center; max-width: 42vw; }
+.local-ride {
+  position: absolute; bottom: var(--bottom); left: 50%; translate: -50%;
+  font-size: clamp(17px, 2.6vmin, 21px); white-space: nowrap;
+}
+[data-hud] .hint:not([hidden]) + .local-ride { display: none; }
 .toast {
   top: calc(var(--top) + 72px);
   padding: 10px 26px 10px 18px;
@@ -228,8 +233,11 @@ button, .dark { gap: 0.4em; }
 .race-info button { border-radius: 50%; background: #ffffff30; width: 35px; height: 35px; }
 @keyframes pop { from { translate: 0 -10px; scale: 0.94; opacity: 0; } }
 .flight { padding: 12px 22px; font-size: 21px; gap: 12px; text-align: center; }
-.board, .pilot-actions { position: absolute; right: var(--side); bottom: var(--bottom); }
-.pilot-actions { display: grid; justify-items: end; gap: 16px; }
+.spot-options, .pilot-actions {
+  position: absolute; right: var(--side); bottom: var(--bottom);
+  display: grid; justify-items: end; gap: 16px;
+}
+.spot-options [data-travel], .pilot [data-switch-town] { font-size: 17px; min-height: 44px; padding: 6px 13px; }
 .pilot-actions .gold { min-height: 65px; padding: 8px 22px; font-size: 24px; }
 .pilot .pill b { font-weight: 400; }
 .pilot .hint { width: max-content; max-width: 46vw; }
@@ -297,8 +305,8 @@ button, .dark { gap: 0.4em; }
 .you { background: #ec5e3d; color: white; pointer-events: none; font-size: 14px; }
 .guide p { font-size: 16px; font-weight: 500; line-height: 1.3; text-align: center; }
 [data-map-help] { padding-top: 9px; }
-.activities { display: grid; gap: 18px; }
-.activities .pill { padding: 16px 14px; border-radius: 20px; font-size: clamp(19px, 3.2vmin, 25px); text-align: left; gap: 11px; }
+.activities { display: grid; gap: 14px; }
+.activities .pill { padding: 12px 14px; border-radius: 20px; font-size: clamp(19px, 3.1vmin, 24px); text-align: left; gap: 11px; touch-action: pan-y; }
 .activities span { flex: 1; }
 .activities small { display: block; font: 500 15px/1.2 Fredoka,sans-serif; margin-top: 3px; }
 .activities .pill > svg:last-child { width: 0.72em; height: 0.72em; }
@@ -308,6 +316,40 @@ button, .dark { gap: 0.4em; }
 .restart { margin: 0 auto; min-height: 40px; text-decoration: underline; color: #9f4b2e; font-weight: 600; }
 .confirm { display: flex; gap: 12px; justify-content: center; align-items: center; flex-wrap: wrap; margin-top: 6px; }
 .confirm .pill { font-size: 18px; min-height: 42px; }
+.departures {
+  background: linear-gradient(155deg, #0e555d, #08313c);
+  color: var(--paper);
+  width: min(900px, 94vw);
+  padding: clamp(15px, 3.2vmin, 30px);
+}
+.departures .from { color: #ffdb63; text-align: left; font-weight: 600; margin-bottom: 4px; }
+.departures button:focus-visible { outline-color: var(--gold); }
+.tickets { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: clamp(10px, 1.7vmin, 18px); margin: 2.3vmin 0; }
+.ticket {
+  position: relative; isolation: isolate; overflow: hidden; border-radius: 22px;
+  flex-direction: column; align-items: flex-start; justify-content: flex-end;
+  height: clamp(146px, 29dvh, 232px); border: 3px solid #fffae8; text-align: left;
+  background: #226271; padding: clamp(10px, 1.9vmin, 18px); gap: 4px;
+  box-shadow: 0 4px 0 #041e29; touch-action: pan-y;
+}
+.ticket img, .ticket::before { position: absolute; inset: 0; width: 100%; height: 100%; z-index: -2; object-fit: cover; }
+.ticket::before { content: ""; z-index: -1; background: linear-gradient(transparent 33%, #041e2955 53%, #041e29f5); }
+.ticket strong { font: 400 clamp(24px, 4.1vmin, 36px)/1 Lilita, sans-serif; text-shadow: 0 2px 3px #041e2999; }
+.route-code, .postmark {
+  position: absolute; top: 10px; padding: 4px 9px; font: 600 15px/1.1 Fredoka, sans-serif;
+  border-radius: 9px; display: flex; align-items: center; gap: 4px;
+}
+.route-code { left: 10px; color: var(--ink); background: var(--paper); letter-spacing: .08em; }
+.postmark { right: 10px; background: #076055; color: white; }
+.postmark svg { width: 1em; height: 1em; }
+.passport, .ticket-meta, [data-earned] { display: flex; align-items: center; gap: 6px; font-weight: 600; }
+.passport { justify-content: center; font-size: 18px; }
+.ticket-meta { width: 100%; justify-content: space-between; color: #ffdf6f; font-size: 18px; }
+[data-earned] { color: white; gap: 3px; }
+@media (max-width: 1050px) {
+  .shortcuts [data-airport] span { display: none; }
+  .shortcuts [data-airport] { padding-inline: 10px; }
+}
 @media (max-width: 850px), (max-height: 580px) {
   :root { --side: max(12px, env(safe-area-inset-left), env(safe-area-inset-right)); --top: max(12px, env(safe-area-inset-top)); --bottom: max(16px, env(safe-area-inset-bottom)); }
   .circle { width: 45px; height: 45px; font-size: 18px; }
@@ -366,13 +408,59 @@ button, .dark { gap: 0.4em; }
   .board svg { display: none; }
   .pilot-actions .gold { max-width: 130px; }
 }
-@media (max-width: 560px) {
+@media (max-width: 560px), (max-height: 500px) {
+  .ticket { gap: 2px; border-radius: 15px; border-width: 2px; padding: 8px; }
+  .ticket strong { font-size: 21px; }
+  .ticket-meta, .passport, .departures .from { font-size: 14px; }
+  .route-code, .postmark { top: 6px; padding: 3px 5px; font-size: 12px; border-radius: 6px; }
+  .route-code { left: 6px; }
+  .postmark { right: 6px; }
+  .ticket::before { background: linear-gradient(transparent 25%, #041e29f5); }
+}
+@media (max-height: 500px) {
+  .ticket { height: clamp(82px, calc(43dvh - 55px), 150px); }
+  .departures .from { margin-bottom: 0; }
+  .tickets { margin: 7px 0; }
+  .guide-header h2 { font-size: 24px; }
+}
+@media (max-width: 735px) {
   .direction, .flight { top: 56px; white-space: nowrap; }
+  .toast, .race-info { top: calc(var(--top) + 110px); white-space: nowrap; }
+}
+@media (max-width: 560px) {
+  .local-ride { bottom: calc(var(--bottom) + 137px); min-height: 42px; padding: 5px 14px; }
+  .spot-options, .pilot-actions { gap: 11px; }
   .save-warning { top: auto; bottom: env(safe-area-inset-bottom, 0); font-size: 12px; }
   .hint { max-width: 88vw; bottom: calc(var(--bottom) + 120px); width: max-content; }
-  .toast, .race-info { top: calc(var(--top) + 110px); white-space: nowrap; }
   .pilot .hint { bottom: calc(var(--bottom) + 128px); max-width: 85vw; }
   .pilot .flight { top: 54px; }
+}
+@media (max-width: 520px) and (min-height: 620px) {
+  .tickets { grid-template-columns: 1fr; }
+  .ticket { height: clamp(92px, calc(22dvh - 39px), 150px); padding: 10px 14px; }
+  .ticket strong { font-size: 24px; }
+  .ticket-meta { font-size: 16px; }
+}
+@media (max-width: 420px) {
+  [data-hud] .hud-top, .shortcuts { gap: 6px; }
+  [data-hud] .shortcuts .pill { padding: 4px 8px; }
+  .score { padding-inline: 8px; gap: 3px; font-size: 15px; }
+  .shortcuts [data-travel] { white-space: nowrap; }
+}
+@media (max-width: 370px) {
+  [data-hud] .shortcuts [data-travel] { font-size: 15px; padding-inline: 10px; }
+  .shortcuts [data-travel] svg { display: none; }
+}
+@media (max-height: 360px) {
+  .guide:not(.departures) { padding: 8px 14px; }
+  .activities .pill { min-height: 34px; padding-block: 3px; gap: 6px; font-size: 16px; }
+  .guide .controls { display: none; }
+  .guide-grid { margin-top: 5px; }
+  .atlas { height: 158px; }
+  .atlas button { font-size: 11px; }
+  .atlas button span { font-size: 12px; }
+  .guide p { font-size: 12px; }
+  .guide-header h2 { font-size: 21px; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }

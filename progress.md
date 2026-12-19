@@ -20,3 +20,12 @@ Original prompt: Build an installable iPad-friendly Three.js adventure game wher
 - Checked both animals at 20 and 60 fps for planted paws and three vehicles against road and bridge geometry. Inspected desktop, tablet and phone views. Verified that the service worker loads the saved explorer and a complete flight offline while preserving unrelated caches.
 - Tested the cabin walk, take-off, six rings, camera change and landing in real time in WebKit. Checked touch controls in six emulated phone and tablet layouts. Fixed bright foliage artefacts and a landscape hint that covered the animal.
 - A failed save now warns the player. A broken bundle download leaves the previous game playable offline. The browser suite exercises both failure paths along with upgrades from the original five-badge save.
+
+## 2026-12-19 · Regional flights
+
+- Expand the existing game with Sydney, the Snowy Mountains and the Outback. Keep every town accessible, preserve old Canberra saves and active flights over the local area, and load one town's scenery at a time.
+- Baseline: 20 flights on the published game reached a stable count of 377 geometries and 54 textures. An isolated WebKit experiment loaded and released Canberra scenery 12 times, returning to the same resource counts each time.
+- Added the departures board, cabin-to-cockpit trips, six-ring guided landings and free flight. A cloud crossing swaps the active scene and releases the previous town’s GPU resources. The offline cache now includes all four postcards.
+- Each region has a map, six discoveries and a race with separate animal records. The Sydney ferry, Snowy Mountains chairlift and Outback road train each have a front seat, a sound control and a stop for exploring on foot.
+- Verified all 400 simulated flight scenarios across five frame rates. WebKit completed 20 successive inter-town flights without resource growth across repeated visits. Both animals reached all 24 landmarks and 56 leaves in a collision-grid check and completed every race.
+- All 16 production browser tests passed across desktop and emulated tablet, including the offline round trip, the older Canberra save and separate race times. WebKit touch layout checks passed at ten viewport sizes.

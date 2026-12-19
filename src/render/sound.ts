@@ -5,6 +5,7 @@ export class GameSound {
   private jet?: GainNode;
   private filter?: BiquadFilterNode;
   private noise?: AudioBuffer;
+  private nextHorn = 0;
 
   start(muted: boolean) {
     if (muted || !window.AudioContext) return;
@@ -55,6 +56,28 @@ export class GameSound {
     level.gain.exponentialRampToValueAtTime(0.001, now + duration);
     sample.connect(filter).connect(level).connect(this.master);
     sample.start(now, Math.random(), duration);
+  }
+
+  horn(ferry: boolean) {
+    const ctx = this.context;
+    if (!ctx || !this.master?.gain.value || ctx.currentTime < this.nextHorn) return;
+    const start = ctx.currentTime, end = start + (ferry ? .76 : .43);
+    this.nextHorn = end;
+    const level = ctx.createGain();
+    level.gain.setValueAtTime(0, start);
+    level.gain.linearRampToValueAtTime(.105, start + .035);
+    level.gain.setValueAtTime(.105, end - .09);
+    level.gain.exponentialRampToValueAtTime(.0001, end);
+    level.connect(this.master);
+    for (const note of ferry ? [116, 174] : [293, 369]) {
+      const tone = ctx.createOscillator();
+      tone.type = 'triangle';
+      tone.frequency.setValueAtTime(note * .94, start);
+      tone.frequency.exponentialRampToValueAtTime(note, start + .05);
+      tone.connect(level);
+      tone.start(start);
+      tone.stop(end);
+    }
   }
 
   chime(...notes: number[]) {

@@ -18,9 +18,9 @@ const clamp = THREE.MathUtils.clamp;
 const smooth = (t: number) => t * t * (3 - 2 * t);
 
 /** An original, compact Canberra-inspired airport. Distances are game-world metres. */
-export function createAirport(asphalt?: THREE.Texture) {
+export function createAirport(asphalt?: THREE.Texture, name = "Canberra", firstLivery = 0) {
   const root = new THREE.Group();
-  root.name = "canberra-airport";
+  root.name = name + " Airport";
   const field = new GeometryBatch();
   const solid = new GeometryBatch();
   const glass = new GeometryBatch();
@@ -38,9 +38,17 @@ export function createAirport(asphalt?: THREE.Texture) {
   solid.offsetX = glass.offsetX = luminous.offsetX = 6;
   buildTerminal(solid, glass, luminous);
   solid.offsetX = glass.offsetX = luminous.offsetX = 0;
+  // Arrivals face the town, with the terminal behind the camera.
+  for (const z of [-9.45, -6.95]) solid.box([0.1, 2.1, 0.1], "#667378", [38.3, 1.05, z]);
+  solid.box([0.12, 0.85, 3.84], "#edf2ed", [38.43, 1.83, -8.2]);
+  solid.box([0.13, 0.08, 3.84], "#ffbf48", [38.43, 2.27, -8.2]);
+  const welcome = makeLabel(name.toUpperCase(), 3.72, 0.73, "#ffffff", "#16444b");
+  welcome.position.set(38.5, 1.83, -8.2);
+  welcome.rotation.y = Math.PI / 2;
+  root.add(welcome);
   root.add(solid.finish(), glass.finish({ metalness: 0.55, roughness: 0.17 }), luminous.finish({ emissive: "#ffffff", emissiveIntensity: 0.5 }));
 
-  const terminalSign = makeLabel("CANBERRA AIRPORT", 9, 0.48, "#f9f1d2", "#25495c");
+  const terminalSign = makeLabel(root.name.toUpperCase(), 9, 0.48, "#f9f1d2", "#25495c");
   terminalSign.position.set(67.72, 2.59, -4);
   terminalSign.rotation.y = -Math.PI / 2;
   root.add(terminalSign);
@@ -69,6 +77,7 @@ export function createAirport(asphalt?: THREE.Texture) {
   const smokeTransform = new THREE.Object3D();
   const state: AirportState = { phase: "approach", landingCount: 0, nextTouchdownIn: TOUCHDOWN, speed: 0 };
   const colliders: Collider[] = [
+    { kind: "box", id: "arrivals-sign", center: [38.4, -8.2], halfSize: [0.12, 1.92] },
     { kind: "box", id: "airport-terminal", center: [71, -4], halfSize: [3.6, 8.6] },
     { kind: "circle", id: "airport-tower", center: [68, -24], radius: 1.4 },
   ];
@@ -76,7 +85,7 @@ export function createAirport(asphalt?: THREE.Texture) {
   let previousTime = -0.001;
   let lastElapsed = 0;
   let livery = 0;
-  let arrivalNumber = 0;
+  let arrivalNumber = firstLivery;
   const position = new THREE.Vector3();
   const ahead = new THREE.Vector3();
   const behind = new THREE.Vector3();
@@ -169,7 +178,7 @@ export function createAirport(asphalt?: THREE.Texture) {
   }
 
   update(0);
-  return { root, colliders, aircraft, trackingTarget, state, update, requestArrival, fly };
+  return { root, colliders, aircraft, trackingTarget, state, update, requestArrival, fly, get livery() { return livery; } };
 }
 
 /** +Z is the aircraft's nose. The taxiway gives every departure a full runway. */
@@ -607,15 +616,15 @@ function cockpitGeometry(side: number, radiusAt: (z: number) => number) {
 
 function makeLabel(text: string, width: number, height: number, color: string, background?: string) {
   const canvas = document.createElement("canvas");
-  canvas.width = 1024;
+  canvas.width = Math.min(1024, Math.ceil(width / height * 96));
   canvas.height = 96;
   const context = canvas.getContext("2d")!;
-  if (background) { context.fillStyle = background; context.fillRect(0, 0, 1024, 96); }
+  if (background) { context.fillStyle = background; context.fillRect(0, 0, canvas.width, 96); }
   context.fillStyle = color;
   context.font = "600 65px sans-serif";
   context.textAlign = "center";
   context.textBaseline = "middle";
-  context.fillText(text, 512, 52);
+  context.fillText(text, canvas.width / 2, 52, canvas.width - 32);
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   return new THREE.Mesh(new THREE.PlaneGeometry(width, height), new THREE.MeshBasicMaterial({ map: texture, transparent: !background, depthWrite: Boolean(background), polygonOffset: true, polygonOffsetFactor: -1 }));

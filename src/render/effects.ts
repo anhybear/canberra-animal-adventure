@@ -1,9 +1,9 @@
 import * as THREE from "three";
-import { raceRoute, type AnimalId } from "../assets/manifest";
-import type { Collider } from "./world";
+import type { AnimalId } from "../assets/manifest";
+import type { TownScenery } from "./regions";
 
 // A fixed pool keeps splashes, sparkles and dust to one draw call during long runs.
-export function createEffects(scene: THREE.Scene, colliders: Collider[]) {
+export function createEffects(scene: THREE.Scene, { colliders, groundHeight }: TownScenery, raceRoute: [number, number][]) {
   const flakes = Array.from({ length: 72 }, () => ({
     position: new THREE.Vector3(), velocity: new THREE.Vector3(), life: 0, size: 0,
   }));
@@ -27,7 +27,7 @@ export function createEffects(scene: THREE.Scene, colliders: Collider[]) {
   colliders.forEach((c, index) => {
     const [w, h] = c.kind === "circle" ? [c.radius, c.radius] : c.halfSize;
     dummy.scale.set(w * 3.55, 1, h * 3.55);
-    dummy.position.set(c.center[0], 0.054, c.center[1]);
+    dummy.position.set(c.center[0], groundHeight(...c.center) + 0.002, c.center[1]);
     dummy.updateMatrix();
     walls.setMatrixAt(index, dummy.matrix);
   });
@@ -79,7 +79,7 @@ export function createEffects(scene: THREE.Scene, colliders: Collider[]) {
     contact(id: AnimalId, root: THREE.Object3D, ground: number) {
       const pad = pads[id];
       const h = Math.max(0, root.position.y - ground);
-      pad.visible = root.visible && root.position.y >= -0.05 && h < 2;
+      pad.visible = root.visible && root.position.y >= ground - 0.12 && h < 2;
       if (!pad.visible) return;
       pad.scale.set(1.95 + h, 1, (id === "koala" ? 2.2 : 3.6) + h);
       pad.position.set(root.position.x, ground + 0.015, root.position.z);
@@ -108,12 +108,13 @@ export function createEffects(scene: THREE.Scene, colliders: Collider[]) {
         const [gx, gz] = raceRoute[checkpoint];
         gate.scale.setScalar(1);
         gate.rotation.set(0, angle, 0);
-        gate.position.set(gx, 1.55, gz);
+        gate.position.set(gx, groundHeight(gx, gz) + 1.5, gz);
       }
       chevrons.visible = Math.hypot(dx, dz) > (gate.visible ? 4.5 : 6);
       if (!chevrons.visible) return;
       chevrons.rotation.y = angle;
-      chevrons.position.set(x - Math.sin(angle) * 3.6, 0.32, z - Math.cos(angle) * 3.6);
+      const cx = x - Math.sin(angle) * 3.6, cz = z - Math.cos(angle) * 3.6;
+      chevrons.position.set(cx, groundHeight(cx, cz) + 0.3, cz);
       chevrons.children.forEach((child, i) => {
         (child as THREE.Mesh<THREE.ShapeGeometry, THREE.MeshBasicMaterial>).material.opacity =
           0.68 + 0.3 * Math.sin(elapsed * 5 - i * 1.28);

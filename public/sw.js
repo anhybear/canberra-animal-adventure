@@ -1,5 +1,5 @@
 const PREFIX = "canberra-animal-adventure-";
-const CACHE = PREFIX + "v3";
+const CACHE = PREFIX + "v4";
 const scope = self.registration.scope;
 const index = new URL("index.html", scope).href;
 
@@ -22,7 +22,8 @@ self.addEventListener("install", (event) => {
     const cache = await caches.open(CACHE);
     const response = await fetch(index, { cache: "reload" });
     if (!response.ok) throw new Error("Could not download game");
-    await cache.addAll(["manifest.webmanifest", "icon.svg", "icon-512.png", "fonts/lilita.woff2", "fonts/fredoka.woff2"]
+    await cache.addAll(["manifest.webmanifest", "icon.svg", "icon-512.png", "fonts/lilita.woff2", "fonts/fredoka.woff2",
+      "postcards/canberra.webp", "postcards/sydney.webp", "postcards/snowy.webp", "postcards/outback.webp"]
       .map((file) => new URL(file, scope).href));
     await cachePage(cache, response);
     await self.skipWaiting();

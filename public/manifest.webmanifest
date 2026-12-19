@@ -1,7 +1,7 @@
 {
-  "name": "Canberra Animal Adventure",
-  "short_name": "Canberra Quest",
-  "description": "Explore Canberra as a koala or jaguar, race across the lake and fly a passenger jet.",
+  "name": "Australian Animal Adventure",
+  "short_name": "Animal Adventure",
+  "description": "Explore Canberra, Sydney, the Snowy Mountains and the Outback as a koala or jaguar. Pilot a passenger jet between them.",
   "start_url": ".",
   "display": "fullscreen",
   "orientation": "landscape",

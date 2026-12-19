@@ -241,7 +241,7 @@ test("both animals can finish all nine rings and keep separate best times", asyn
 test("upgrades an existing five-badge save and awards the last badge at the airport", async ({ page }) => {
   // A chooser tab going into the background must leave a newer save intact.
   await page.evaluate((key) => localStorage.setItem(key, JSON.stringify({
-    animal: "koala", gumleafScore: 41, muted: true, lastSpawn: [0, 0, 8],
+    animal: "koala", gumleafScore: 41, muted: true, lastSpawn: [0, 0, 8], bestTimes: { koala: 16.7, jaguar: 9.3 },
     unlockedLandmarks: ["parliament", "questacon", "arboretum", "war-memorial", "telstra"],
   })), saveKey);
   await load(page);
@@ -250,5 +250,56 @@ test("upgrades an existing five-badge save and awards the last badge at the airp
   await press(page, "explore");
   const result = await frame(page, 100);
   expect(result.progress).toMatchObject({ gumleaves: 41, goldenScarf: true, landmarks: 6 });
+  expect(result.bestTimes).toEqual({ koala: 16.7, jaguar: 9.3 });
   await expect(page.locator("[data-toast-title]")).toHaveText("Golden scarf!");
+});
+
+test("flies a round trip through the three regions and keeps the passport offline", async ({ page, context }) => {
+  test.setTimeout(240_000);
+  const production = !await page.locator('script[src*="/@vite/client"]').count();
+  if (production) {
+    await page.waitForFunction(() => !!navigator.serviceWorker?.controller);
+    await context.setOffline(true);
+  }
+  try {
+    await press(page, "animal=jaguar");
+    let from = "canberra";
+    for (const town of ["sydney", "snowy", "outback", "canberra"]) {
+      await press(page, "travel");
+      await press(page, "town=" + town);
+      await press(page, "fly-action");
+      const departure = await frame(page, 10800);
+      expect(departure.town).toBe(from);
+      expect(departure.flight).toMatchObject({ phase: "cruise", from, to: town, clouds: 1 });
+      const arrival = await frame(page, 500);
+      expect(arrival.town).toBe(town);
+      expect(arrival.flight.clouds).toBe(1);
+      const landed = await frame(page, 76000);
+      expect(landed.flight).toMatchObject({ phase: "parked", rings: 6 });
+      expect(landed.stamps).toContain(town);
+      await press(page, "explore");
+      if (town !== "canberra") {
+        await press(page, "quick-ride");
+        const ride = await frame(page, 200);
+        await press(page, "ride-cam");
+        const seat = await frame(page, 2600);
+        expect(seat.ride.firstPerson).toBe(true);
+        expect(seat.ride.position).not.toEqual(ride.ride.position);
+        await expect(page.locator("[data-ride-sound]")).toHaveAccessibleName(town === "snowy" ? "Bell" : "Horn");
+        await press(page, "ride-sound");
+        await press(page, "hop-off");
+        expect((await frame(page, 100)).mode).toBe("play");
+      }
+      from = town;
+    }
+    await load(page);
+    const saved = await frame(page, 100);
+    expect(saved.stamps).toEqual(["canberra", "sydney", "snowy", "outback"]);
+    expect(saved.progress.flights).toBe(4);
+    expect(saved.selectedAnimal).toBe("jaguar");
+    await press(page, "travel");
+    expect(await page.locator(".ticket img").evaluateAll(images => images.every(img => (img as HTMLImageElement).naturalWidth > 0))).toBe(true);
+  } finally {
+    await context.setOffline(false);
+  }
 });

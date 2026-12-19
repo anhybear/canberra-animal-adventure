@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { Reflector } from "three/addons/objects/Reflector.js";
-import type { WorldBuild } from "./world";
+import type { TownScenery } from "./regions";
 
 // Lake Burley Griffin's water jet. Each droplet follows a parabola and drifts downwind.
 function waterJet(root: THREE.Group) {
@@ -43,9 +43,10 @@ function waterJet(root: THREE.Group) {
 
 // A small mirror pass picks up actual buildings, trees and swans along this shoreline.
 // The original rippled material remains available for distant views and older GPUs.
-export function reflectLake(renderer: THREE.WebGLRenderer, world: WorldBuild) {
+export function reflectLake(renderer: THREE.WebGLRenderer, world: TownScenery, harbour = false) {
   const surface = world.water;
-  const jet = waterJet(world.root);
+  if (!surface) return () => {};
+  const jet = harbour ? { value: 0 } : waterJet(world.root);
   if (!renderer.extensions.has("EXT_color_buffer_float") && !renderer.extensions.has("EXT_color_buffer_half_float")) {
     return (time: number) => { jet.value = time; };
   }
@@ -84,14 +85,14 @@ export function reflectLake(renderer: THREE.WebGLRenderer, world: WorldBuild) {
           vec3 reflected = texture2D(tDiffuse, coord).rgb;
           float fresnel = pow(1. - max(0., viewDir.y), 3.);
           float variation = sin(point.x * .53 + point.z * 1.18) * .5 + .5;
-          vec3 water = mix(vec3(.014,.208,.258), vec3(.041,.327,.325), variation);
+          vec3 water = ${harbour ? "mix(vec3(.012,.125,.26),vec3(.021,.247,.357),variation)" : "mix(vec3(.014,.208,.258),vec3(.041,.327,.325),variation)"};
           vec3 color = mix(water, reflected, .23 + .51 * fresnel);
           vec3 n = normalize(vec3(wave.x*.25, 1., wave.y*.27));
           float light = max(0., dot(normalize(vec3(-.54,.77,.44)), reflect(-viewDir,n)));
           color += vec3(1.,.93,.75) * (1.45*pow(light, 260.) + .11*pow(light, 15.));
           float spray = distance(point.xz, vec2(-7.65, 1.));
           float ripples = .5 + .5 * sin(17. * spray + 2.3 * wave.y - 5.5 * time);
-          color += (.16 + .32 * ripples) * (1. - smoothstep(.1, 2.4, spray));
+          ${harbour ? "" : "color += (.16 + .32 * ripples) * (1. - smoothstep(.1, 2.4, spray));"}
           color += .18 * pow(max(0., wake), 4.) + .035*wave.x;
           gl_FragColor = vec4(color,1.);
           #include <colorspace_fragment>
@@ -100,7 +101,7 @@ export function reflectLake(renderer: THREE.WebGLRenderer, world: WorldBuild) {
   });
   reflection.position.copy(surface.position);
   reflection.quaternion.copy(surface.quaternion);
-  reflection.name = "Lake Burley Griffin reflections";
+  reflection.name = harbour ? "Sydney Harbour reflections" : "Lake Burley Griffin reflections";
   world.root.add(reflection);
   const uniforms = (reflection.material as THREE.ShaderMaterial).uniforms;
   uniforms.rippleMap.value = surface.material.bumpMap;
@@ -117,7 +118,7 @@ export function reflectLake(renderer: THREE.WebGLRenderer, world: WorldBuild) {
   return (time: number, camera: THREE.Camera, swimming: boolean, x = 0, z = 0, reflections = true) => {
     jet.value = time;
     const eye = camera.position;
-    reflection.visible = reflections && eye.y < 10 && Math.abs(eye.z) < 32 && Math.abs(eye.x) < 43;
+    reflection.visible = reflections && eye.y < 10 && (harbour || (Math.abs(eye.z) < 32 && Math.abs(eye.x) < 43));
     if (reflection.visible) {
       camera.updateMatrixWorld();
       frustum.setFromProjectionMatrix(matrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));

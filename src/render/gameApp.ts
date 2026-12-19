@@ -1,16 +1,14 @@
 import * as THREE from "three";
-import { animals, airportSpot, landmarks, raceRoute, type AnimalId } from "../assets/manifest";
+import { animals, type AnimalId } from "../assets/manifest";
 import { InputController } from "../input/input";
 import { GameState } from "../simulation/gameState";
 import { Flight } from "../simulation/flight";
 import { createAnimalRig } from "./animals";
-import { createAirport } from "./airport";
 import { createCockpit } from "./cockpit";
-import { createEffects } from "./effects";
-import { addSky } from "./sky";
-import { reflectLake } from "./lake";
+import { createLevel, releaseLevel } from "./level";
+import { townById, type Town } from "./towns";
 import { GameSound } from "./sound";
-import { createWorld, isLake, groundHeight, type TreeObstacle } from "./world";
+import type { TreeObstacle } from "./world";
 
 export interface GameAppEvents {
   onSnapshot: () => void;
@@ -22,20 +20,21 @@ const { damp, clamp } = THREE.MathUtils;
 export class GameApp {
   readonly state = new GameState();
   readonly input: InputController;
-  private world = createWorld();
-  readonly airport = createAirport(this.world.asphaltMap);
-  mode: "choose" | "play" | "spotter" | "pilot" = this.state.player ? "play" : "choose";
+  private level!: ReturnType<typeof createLevel>;
+  private get world() { return this.level.world; }
+  private get scene() { return this.level.scene; }
+  private get effects() { return this.level.effects; }
+  get airport() { return this.level.airport; }
+  mode: "choose" | "play" | "spotter" | "pilot" | "ride" = this.state.player ? "play" : "choose";
+  get ride() { return this.world.ride; }
+  firstPerson = false;
   flight: Flight | null = null;
   private cockpit?: ReturnType<typeof createCockpit>;
   paused = false;
   yaw = 0;
-  private scene = new THREE.Scene();
   private camera = new THREE.PerspectiveCamera(55, 1, 0.035, 360);
   private renderer: THREE.WebGLRenderer;
-  private updateLake: ReturnType<typeof reflectLake>;
   private rigs = { koala: createAnimalRig(animals[0]), jaguar: createAnimalRig(animals[1]) };
-  private effects = createEffects(this.scene, this.world.colliders);
-  private updateSky = addSky(this.scene, this.world, this.airport.root);
   private sound = new GameSound();
   private focus = new THREE.Vector3();
   private tracking = new THREE.Vector3();
@@ -59,7 +58,7 @@ export class GameApp {
   get climbing() { return this.climb?.phase; }
   get swimming() {
     const p = this.state.player;
-    return !!p && p.grounded && isLake(p.position.x, p.position.z);
+    return !!p && p.grounded && this.world.isWater(p.position.x, p.position.z);
   }
 
   get nearbyTree() {
@@ -79,13 +78,10 @@ export class GameApp {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    this.updateLake = reflectLake(this.renderer, this.world);
+    this.mountTown(this.state.town);
     const canvas = this.renderer.domElement;
     canvasHost.appendChild(canvas);
     this.input = new InputController(canvas);
-    this.scene.add(this.camera, this.world.root, this.airport.root, this.rigs.koala.root, this.rigs.jaguar.root);
-    this.world.colliders.push(...this.airport.colliders);
-    this.state.save.collectedItems.forEach((id, i) => this.respawnTimers.set(id, 3 + i * 0.75));
     this.resize();
     window.addEventListener("resize", this.resize);
     document.addEventListener("visibilitychange", this.visibility);
@@ -98,6 +94,23 @@ export class GameApp {
   }
 
   get canvasElement() { return this.renderer.domElement; }
+
+  private mountTown(town: Town) {
+    const travellers = [this.camera, this.rigs.koala.root, this.rigs.jaguar.root];
+    if (this.level) {
+      this.scene.remove(...travellers);
+      releaseLevel(this.scene);
+      this.renderer.renderLists.dispose();
+      this.respawnTimers.clear();
+      this.harvested.clear();
+      this.airportBadge = false;
+      this.lastLanding = -Infinity;
+    }
+    this.level = createLevel(town, this.renderer, this.level?.airport.livery);
+    this.scene.add(...travellers);
+    this.state.save.collectedItems.forEach((id, i) => this.respawnTimers.set(id, this.elapsed + 3 + i * 0.75));
+    this.previousFrame = 0;
+  }
 
   mount(host: HTMLElement) {
     this.canvasHost = host;
@@ -173,7 +186,9 @@ export class GameApp {
   }
 
   restartAdventure() {
+    const away = this.state.save.town !== "canberra";
     this.state.restartAdventure();
+    if (away) this.mountTown(this.state.town);
     this.respawnTimers.clear();
     this.harvested.clear();
     this.switchMode("choose");
@@ -196,7 +211,7 @@ export class GameApp {
 
   pointTo(id: string) {
     const player = this.state.player;
-    const target = landmarks.find((landmark) => landmark.id === id);
+    const target = this.state.town.landmarks.find((landmark) => landmark.id === id);
     if (!target || !player) return;
     this.state.target = target;
     this.state.race = null;
@@ -210,17 +225,24 @@ export class GameApp {
     if (goal) this.nextTurn = this.yaw + goal.direction;
   }
 
-  watchPlanes() {
-    const player = this.state.player;
-    if (!player) return;
+  startRide() {
+    if (this.mode !== "play" || !this.ride) return;
     this.state.race = null;
-    this.state.target = null;
-    const [x, y, z] = airportSpot.position;
-    player.position = { x, y, z };
-    player.velocity = { x: 0, y: 0, z: 0 };
-    player.heading = -Math.PI / 2;
-    player.grounded = true;
-    player.crouch = player.dashTimer = player.dashCooldown = 0;
+    this.firstPerson = false;
+    this.yaw = 0;
+    this.switchMode("ride");
+    this.sound.chime(440, 660);
+  }
+
+  soundRide() {
+    if (this.mode !== "ride" || this.paused) return;
+    if (this.state.town.id === "snowy") this.sound.chime(988, 1319);
+    else this.sound.horn(this.state.town.id === "sydney");
+  }
+
+  watchPlanes() {
+    if (!this.state.player) return;
+    this.state.visit(this.state.town.airport, -Math.PI / 2);
     if (this.state.updateDiscovery()) this.airportBadge = true;
     this.state.persist();
     this.airport.requestArrival(this.elapsed);
@@ -230,15 +252,30 @@ export class GameApp {
   }
 
   explore() {
+    const ride = this.ride;
+    if (this.mode === "ride" && ride) {
+      const town = this.state.town;
+      const stop = town.landmarks.find(l => l.id === ride.stop) ?? town.airport;
+      this.state.visit(stop, Math.PI);
+      this.yaw = 0;
+      this.switchMode("play");
+      if (this.state.updateDiscovery()) this.celebrateBadge(stop.shortName);
+      else this.state.persist();
+      return;
+    }
+    if (this.flight?.travelling && this.state.save.town === this.flight.to) {
+      if (this.state.updateDiscovery()) this.airportBadge = true;
+      this.state.persist();
+    }
     this.yaw = -Math.PI / 2;
     this.switchMode("play");
     if (this.airportBadge) {
-      this.celebrateBadge(airportSpot.shortName);
+      this.celebrateBadge(this.state.town.airport.shortName);
       this.airportBadge = false;
     }
   }
 
-  boardPlane() {
+  boardPlane(to: Town = this.state.town) {
     if (this.mode === "play") this.watchPlanes();
     if (this.mode !== "spotter" && this.mode !== "pilot") return;
     if (!this.cockpit) {
@@ -246,7 +283,7 @@ export class GameApp {
       this.camera.add(this.cockpit.root);
     }
     const walkIn = this.mode === "spotter" && !matchMedia("(prefers-reduced-motion: reduce)").matches;
-    this.flight = new Flight(walkIn);
+    this.flight = new Flight(walkIn, this.state.town.id, to.id);
     this.switchMode("pilot");
     this.sound.chime(784, 523);
   }
@@ -265,19 +302,26 @@ export class GameApp {
     else if (jumpPressed && f.phase === "flying") f.command();
     const before = f.phase, rings = f.rings;
     f.step(dt, moveX, moveY);
+    if (f.crossing && f.to !== this.state.save.town) {
+      const next = townById(f.to);
+      this.state.arrive(next);
+      this.mountTown(next);
+      this.sound.chime(523, 784);
+    }
     if (rings !== f.rings) {
       this.effects.passSkyRing();
       this.sound.chime(523 + 55 * rings, 784 + 60 * rings);
-      if (!f.target) this.events.onReward("All sky rings!", "Ready to land");
+      if (!f.target) this.events.onReward("All sky rings!", f.phase === "return" ? "Heading for the runway" : "Ready to land");
     }
     if (before === "approach" && f.phase === "rollout") {
       this.lastLanding = this.elapsed;
       this.state.save.flights++;
       this.state.save.skyRings = Math.max(this.state.save.skyRings, f.rings);
+      this.state.updateDiscovery();
       this.state.persist();
       this.sound.footfall(false, true);
       this.sound.chime(523, 659, 784, 1047);
-      this.events.onReward("Pilot wings!", "Welcome back to Canberra");
+      this.events.onReward("Pilot wings!", "Welcome to " + this.state.town.name);
     }
   }
 
@@ -303,6 +347,7 @@ export class GameApp {
 
   get destination() {
     const { race, player } = this.state;
+    const { raceRoute } = this.state.town;
     const objective = this.state.getObjective();
     if (!player || (!objective && !race)) return null;
     const [x, z] = race ? raceRoute[race.next] : [objective!.position[0], objective!.position[2]];
@@ -355,11 +400,11 @@ export class GameApp {
     this.updateCamera(seconds);
     for (const { id } of animals) {
       const root = this.rigs[id].root;
-      this.effects.contact(id, root, groundHeight(root.position.x, root.position.z));
+      this.effects.contact(id, root, this.world.groundHeight(root.position.x, root.position.z));
     }
     const position = this.state.player?.position;
-    this.updateLake(this.elapsed, this.camera, this.mode === "play" && this.swimming, position?.x, position?.z, this.pixelBudget > 850_000);
-    this.updateSky(this.elapsed, this.camera);
+    this.level.updateLake(this.elapsed, this.camera, this.mode === "play" && this.swimming, position?.x, position?.z, this.pixelBudget > 850_000);
+    this.level.updateSky(this.elapsed, this.camera, f?.clouds, f?.cockpit);
     this.renderer.render(this.scene, this.camera);
     if (this.elapsed - this.lastUI >= 0.08) {
       this.lastUI = this.elapsed;
@@ -369,9 +414,9 @@ export class GameApp {
 
   private celebrateBadge(name: string) {
     const pos = this.state.player!.position;
-    this.effects.burst(pos.x, 1.6, pos.z, "#ffcb39", 42);
+    this.effects.burst(pos.x, this.world.groundHeight(pos.x, pos.z) + 1.6, pos.z, "#ffcb39", 42);
     this.sound.chime(523, 659, 784, 1047);
-    const complete = this.state.save.unlockedLandmarks.length === landmarks.length;
+    const complete = this.state.badgeCount() === this.state.town.landmarks.length;
     this.events.onReward(complete ? "Golden scarf!" : name, complete ? "All six badges collected" : "New badge!");
   }
 
@@ -410,7 +455,7 @@ export class GameApp {
         this.harvested.set(tree, this.elapsed + 25);
         this.state.save.gumleafScore += 3;
         this.state.persist();
-        this.effects.burst(pos.x, pos.y + 1.3, pos.z, "#a8de55", 14);
+        this.effects.burst(pos.x, this.world.groundHeight(pos.x, pos.z) + pos.y + 1.3, pos.z, "#a8de55", 14);
         this.sound.chime(659, 784, 988);
         this.events.onReward("Treetop snack!", "+3 gumleaves");
       }
@@ -443,7 +488,7 @@ export class GameApp {
     const x = input.moveX * cos + input.moveY * sin;
     const z = input.moveX * sin - input.moveY * cos;
     const moving = Math.hypot(x, z) > 0.045;
-    const inWater = isLake(pos.x, pos.z);
+    const inWater = this.world.isWater(pos.x, pos.z);
     const feline = player.animal === "jaguar";
     player.dashTimer = Math.max(0, player.dashTimer - dt);
     player.dashCooldown = Math.max(0, player.dashCooldown - dt);
@@ -504,10 +549,12 @@ export class GameApp {
     }
     // Stay on the public side of the airport rail, away from jet traffic.
     if (pos.x > 44 && pos.z > -43 && pos.z < 32) pos.x = 44;
-    const waterNow = isLake(pos.x, pos.z);
+    const waterNow = this.world.isWater(pos.x, pos.z);
+    const ground = this.world.groundHeight(pos.x, pos.z);
+    const dust = this.state.save.town === "snowy" ? "#f0fbff" : this.state.save.town === "outback" ? "#e9a675" : "#d5be8c";
     if (pos.y <= 0) {
       if (!player.grounded || (!inWater && waterNow)) {
-        this.effects.burst(pos.x, 0.2, pos.z, waterNow ? "#b7f3ff" : "#d5be8c", waterNow ? 18 : 6, 0.075);
+        this.effects.burst(pos.x, ground + 0.18, pos.z, waterNow ? "#b7f3ff" : dust, waterNow ? 18 : 6, 0.075);
         this.sound.footfall(waterNow, true);
       }
       pos.y = v.y = 0;
@@ -517,28 +564,28 @@ export class GameApp {
     if (pace > 1 && player.grounded && this.elapsed > this.trailTime) {
       this.trailTime = this.elapsed + (waterNow ? 0.29 : clamp(1.35 / pace, 0.13, 0.37));
       this.sound.footfall(waterNow, false);
-      if (waterNow || sprint) this.effects.burst(pos.x, 0.2, pos.z, waterNow ? "#b8faff" : "#e5d6b0", waterNow ? 5 : 2, 0.053);
+      if (waterNow || sprint) this.effects.burst(pos.x, ground + 0.18, pos.z, waterNow ? "#b8faff" : dust, waterNow ? 5 : 2, 0.053);
     }
     const landmark = this.state.updateDiscovery();
     if (landmark) this.celebrateBadge(landmark.shortName);
     const collected = this.state.collectNearbyItem();
     if (collected) {
       this.respawnTimers.set(collected.id, this.elapsed + 12);
-      this.effects.burst(pos.x, 1.2, pos.z, "#a2ed50", 12);
+      this.effects.burst(pos.x, ground + 1.2, pos.z, "#a2ed50", 12);
       this.sound.chime(784, 988);
     }
     const race = this.state.race;
     if (race) {
       const result = this.state.updateRace(dt);
       if (result) {
-        this.effects.burst(pos.x, 1.3, pos.z, "#ffbd48", result === "gate" ? 15 : 60);
+        this.effects.burst(pos.x, ground + 1.3, pos.z, "#ffbd48", result === "gate" ? 15 : 60);
         if (result === "gate") {
           this.sound.chime(440 + race.next * 55);
           this.faceObjective();
         }
         else {
           this.sound.chime(523, 659, 784, 1047, 1319);
-          this.events.onReward(result === "best" ? "New best time!" : "Finish!", "Bridge Dash · " + race.seconds.toFixed(1) + " s");
+          this.events.onReward(result === "best" ? "New best time!" : "Finish!", this.state.town.raceName + " · " + race.seconds.toFixed(1) + " s");
         }
       }
     }
@@ -551,11 +598,13 @@ export class GameApp {
       fov = 42;
       const distance = 6.6 * Math.max(1, 0.9 / cam.aspect);
       const spread = 2 * distance * Math.tan(Math.PI * fov / 360) * Math.min(cam.aspect * 0.213, 0.366);
-      cam.position.set(0, 1.74, 9.6 + distance);
-      cam.lookAt(0, 1.82, 9.6);
-      this.rigs.koala.root.position.set(-spread, 0.06, 9.6);
+      const left = this.world.groundHeight(-spread, 9.6), right = this.world.groundHeight(spread, 9.22);
+      const base = (left + right) / 2;
+      cam.position.set(0, 1.68 + base, 9.6 + distance);
+      cam.lookAt(0, 1.76 + base, 9.6);
+      this.rigs.koala.root.position.set(-spread, left, 9.6);
       this.rigs.koala.root.rotation.y = 0.45;
-      this.rigs.jaguar.root.position.set(spread, 0.06, 9.22);
+      this.rigs.jaguar.root.position.set(spread, right, 9.22);
       this.rigs.jaguar.root.rotation.y = -0.65;
     } else if (this.flight) {
       const f = this.flight, pos = f.position;
@@ -566,6 +615,7 @@ export class GameApp {
         this.cockpit!.update({
           speed: f.speed, altitude: f.altitude, pitch: f.pitch, bank: f.bank, yaw: Math.PI - f.yaw,
           gear: f.gear, elapsed: this.elapsed, aspect: cam.aspect, aisle: f.aisle,
+          route: f.travelling ? townById(f.from).code + " › " + townById(f.to).code : this.state.town.name.toUpperCase(),
         });
         const forward = 4.1;
         cam.position.set(pos.x + Math.sin(f.yaw) * forward, pos.y + 0.52 + Math.sin(f.pitch) * forward, pos.z + Math.cos(f.yaw) * forward);
@@ -576,6 +626,18 @@ export class GameApp {
         cam.position.set(pos.x - Math.sin(f.yaw) * back, pos.y + 5.6 + airborne * 4.5, pos.z - Math.cos(f.yaw) * back);
         cam.lookAt(pos.x, pos.y + 1.1, pos.z);
       }
+    } else if (this.mode === "ride" && this.ride) {
+      const { vehicle, eye, chase, aim } = this.ride;
+      fov = this.firstPerson ? 75 : 57;
+      if (cam.aspect < 1) fov += 14;
+      cam.position.fromArray(this.firstPerson ? eye : chase);
+      if (!this.firstPerson) cam.position.applyAxisAngle(cam.up, this.yaw);
+      vehicle.localToWorld(cam.position);
+      if (!this.firstPerson) {
+        cam.position.y = Math.max(cam.position.y, this.world.groundHeight(cam.position.x, cam.position.z) + 1.5);
+      }
+      cam.lookAt(vehicle.localToWorld(this.tracking.fromArray(aim)));
+      if (this.firstPerson) cam.rotateY(this.yaw);
     } else if (this.mode === "spotter") {
       this.airport.trackingTarget.getWorldPosition(this.tracking);
       const rail = 42 - Math.max(0, 9.6 / cam.aspect - 12);
@@ -587,7 +649,7 @@ export class GameApp {
       const pos = this.state.player!.position;
       const mix = this.snapCamera ? 1 : 1 - Math.exp(-dt * 14);
       this.focus.x += (pos.x - this.focus.x) * mix;
-      const height = this.climb ? pos.y - 0.75 : pos.y * 0.65 - this.immersion * 0.55;
+      const height = this.world.groundHeight(pos.x, pos.z) + (this.climb ? pos.y - 0.75 : pos.y * 0.65 - this.immersion * 0.55);
       this.focus.y += (height - this.focus.y) * mix;
       this.focus.z += (pos.z - this.focus.z) * mix;
       const dx = -Math.sin(this.yaw), dz = Math.cos(this.yaw);
@@ -608,12 +670,13 @@ export class GameApp {
         if (depth < 0.25 || depth > distance + tree.radius || tree === this.climb?.tree) continue;
         const side = Math.abs(dz * x - dx * z);
         const above = this.focus.y + 1.3 + 2.45 * depth / distance;
-        const width = above > tree.minY ? tree.radius * 0.86 : tree.trunkRadius + 0.55;
+        const width = above > tree.minY + this.world.groundHeight(tree.x, tree.z) ? tree.radius * 0.86 : tree.trunkRadius + 0.55;
         if (side < width) distance = Math.min(distance, Math.max(2.5, depth - Math.sqrt(width * width - side * side)));
       }
       this.cameraDistance = this.snapCamera ? distance : damp(this.cameraDistance, distance, this.cameraDistance > distance ? 16 : 5, dt);
       distance = this.cameraDistance;
       cam.position.set(this.focus.x + dx * distance, this.focus.y + (this.climb ? 2.86 : 3.75 + (7.45 - distance) * 0.32), this.focus.z + dz * distance);
+      cam.position.y = Math.max(cam.position.y, this.world.groundHeight(cam.position.x, cam.position.z) + 1.25);
       cam.lookAt(this.focus.x, this.focus.y + 2.02, this.focus.z);
     }
     if (cam.fov !== fov) {
@@ -626,7 +689,7 @@ export class GameApp {
   private updateScene(dt: number) {
     const player = this.state.player;
     const time = this.elapsed;
-    this.world.update(time, !!this.flight, this.mode === "play" ? player?.position : undefined);
+    this.world.update?.(time, !!this.flight, this.mode === "play" ? player?.position : undefined);
     for (const { id } of animals) {
       const rig = this.rigs[id];
       rig.root.visible = this.mode === "choose" || (this.mode === "play" && player?.animal === id);
@@ -639,7 +702,7 @@ export class GameApp {
         const swimming = this.swimming;
         const climbing = !!this.climb && this.climb.phase !== "approach";
         this.immersion = damp(this.immersion, swimming ? 1.05 : 0, 10, dt);
-        rig.root.position.set(x, y + groundHeight(x, z) - this.immersion, z);
+        rig.root.position.set(x, y + this.world.groundHeight(x, z) - this.immersion, z);
         rig.root.rotation.y = player.heading;
         const v = player.velocity;
         rig.update(time, climbing ? Math.abs(v.y) : Math.hypot(v.x, v.z), !player.grounded && !climbing, {
@@ -667,19 +730,24 @@ export class GameApp {
       pivot.visible = this.mode === "play" && !this.respawnTimers.has(id);
       if (!pivot.visible) return;
       pivot.rotation.y = time * 1.65 + index;
-      pivot.position.y = 1.09 + Math.sin(time * 2.4 + index) * 0.14;
+      pivot.position.y = pivot.userData.ground + 1.03 + Math.sin(time * 2.4 + index) * 0.14;
     });
     const aircraft = this.airport.aircraft.position;
     const distance = aircraft.distanceTo(this.camera.position);
     const level = this.mode === "spotter" ? 1 : this.mode === "play" ? 0.4 : 0;
-    this.sound.flyby(this.flight ? 0.09 + this.flight.speed * 0.017 : level * Math.min(1, 180 / (distance * distance)), 310 + this.airport.state.speed * 36);
+    if (this.mode === "ride") {
+      const engine = this.state.save.town === "outback" ? 230 : this.state.save.town === "snowy" ? 860 : 420;
+      this.sound.flyby(0.23, engine + Math.sin(this.elapsed * 2) * 40);
+    } else {
+      this.sound.flyby(this.flight ? 0.09 + this.flight.speed * 0.017 : level * Math.min(1, 180 / (distance * distance)), 310 + this.airport.state.speed * 36);
+    }
   }
 
   private onPointerDown = (event: PointerEvent) => {
     const flying = this.flight?.phase === "flying";
-    if (this.drag || (this.mode !== "play" && !flying) || this.paused) return;
+    if (this.drag || (this.mode !== "play" && this.mode !== "ride" && !flying) || this.paused) return;
     const point = flying ? { x: event.clientX, y: event.clientY } : this.getPlayerScreenPosition();
-    const steer = Math.hypot(event.clientX - point.x, event.clientY - point.y) < this.touchRadius;
+    const steer = this.mode !== "ride" && Math.hypot(event.clientX - point.x, event.clientY - point.y) < this.touchRadius;
     this.drag = { id: event.pointerId, steer, x: steer ? point.x : event.clientX, y: steer ? point.y : event.clientY };
     this.canvasElement.setPointerCapture(event.pointerId);
     this.onPointerMove(event);
@@ -705,7 +773,7 @@ export class GameApp {
   getPlayerScreenPosition() {
     const rect = this.canvasElement.getBoundingClientRect();
     const pos = this.state.player?.position;
-    const projected = pos ? new THREE.Vector3(pos.x, pos.y + 1.05, pos.z).project(this.camera) : new THREE.Vector3();
+    const projected = pos ? new THREE.Vector3(pos.x, pos.y + this.world.groundHeight(pos.x, pos.z) + 1.05, pos.z).project(this.camera) : new THREE.Vector3();
     return { x: rect.left + (projected.x + 1) * 0.5 * rect.width, y: rect.top + (1 - projected.y) * 0.5 * rect.height };
   }
 

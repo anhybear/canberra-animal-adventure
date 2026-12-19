@@ -6,6 +6,7 @@ const symbols = {
   play: '<path d="M6 4.8c0-1.7 1.6-2.6 3-1.7l12 7.2c1.2.7 1.2 2.7 0 3.4L9 21c-1.4.8-3 0-3-1.7Z" fill="currentColor" stroke="none"/>',
   map: '<path fill="#ade990" d="m2 5 6-2 8 2 6-2v16l-6 2-8-2-6 2Z"/><path d="M8 3v16m8-14v16"/><path d="M3 10c5-2 9 9 18 2" stroke="#fff9e4" stroke-width="2.4" stroke-dasharray="2 3"/>',
   plane: '<path fill="currentColor" stroke="none" d="M20 2c2.2-1.3 3.3-.2 2 2L16 11l3 9-2 2-5-8-5.5 4.4.1 3.4L5 23l-1.7-3-3-1.7 1.3-1.6 3.4.1L9.6 11 2 6l2-2 9 3Z"/>',
+  globe: '<circle cx="12" cy="12" r="10"/><ellipse cx="12" cy="12" rx="4.8" ry="10"/><path d="M2 12h20M4 6.5q8 3 16 0M4 17.5q8-3 16 0" stroke-width="1.4"/>',
   jump: '<path d="M4 12 12 4l8 8m-8-8v13M5 21h14" stroke-width="3.2"/>',
   dash: '<path d="m14 1-11 13h7l-1 9 12-14h-8Z" fill="currentColor" stroke="none"/>',
   camera: '<path d="M4 6h3l1.6-3h6.8L17 6h3q2 0 2 2v10q0 2-2 2H4q-2 0-2-2V8q0-2 2-2Z" fill="currentColor"/><circle cx="12" cy="13" r="4.5" stroke="#fff8df" stroke-width="2.4"/>',
@@ -26,10 +27,10 @@ export function icon(name: keyof typeof symbols) {
 export function titleArt() {
   const words = (offset: number, stroke: string, width: number) => `
     <g transform="translate(0 ${offset})" stroke="${stroke}" stroke-width="${width}" paint-order="stroke" stroke-linejoin="round" text-anchor="middle">
-      <text font-size="123" fill="url(#cream)"><textPath href="#arc" startOffset="50%">CANBERRA</textPath></text>
+      <text font-size="104" fill="url(#cream)"><textPath href="#arc" startOffset="50%">AUSTRALIAN</textPath></text>
       <text x="400" y="190" font-size="87" letter-spacing="-1.5" fill="url(#sunshine)">Animal Adventure</text>
     </g>`;
-  return `<svg viewBox="0 0 800 224" role="img" aria-label="Canberra Animal Adventure" class="logo">
+  return `<svg viewBox="0 0 800 224" role="img" aria-label="Australian Animal Adventure" class="logo">
     <defs>
       <path id="arc" d="M0 143 Q400 44 800 143" />
       <linearGradient id="cream" x2="0" y2="100%"><stop stop-color="#fffef6"/><stop offset="1" stop-color="#fff3c8"/></linearGradient>

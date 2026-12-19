@@ -1,5 +1,5 @@
 import "./styles.css";
-import { collectibles } from "./assets/manifest";
+import { towns } from "./render/towns";
 import { GameApp } from "./render/gameApp";
 import { createUI } from "./ui/ui";
 
@@ -26,20 +26,26 @@ window.__canberraGame = game;
 window.advanceTime = (ms) => game.advance(Math.min(ms / 1000, 120));
 window.render_game_to_text = () => {
   const player = game.state.player;
-  const remainingGumleaves = collectibles.filter((item) => !game.state.save.collectedItems.includes(item.id)).map((item) => item.id);
+  const remainingGumleaves = game.state.town.items.filter((item) => !game.state.save.collectedItems.includes(item.id)).map((item) => item.id);
   return JSON.stringify({
     coordinateSystem: "world: x east-west, z north-south, y height",
-    mode: game.paused ? "map" : game.mode,
+    mode: game.paused ? document.querySelector("[data-departures][open]") ? "departures" : "map" : game.mode,
+    town: game.state.town.id,
+    ride: game.mode === "ride" && game.ride ? {
+      name: game.ride.name, firstPerson: game.firstPerson, position: game.ride.vehicle.position,
+    } : null,
+    stamps: towns.filter(t => t.id === "canberra" || game.state.save.unlockedLandmarks.includes(t.airport.id)).map(t => t.id),
     selectedAnimal: game.state.save.animal,
     target: game.destination,
     race: game.state.race,
     flight: game.flight && {
       phase: game.flight.phase, cockpit: game.flight.cockpit, aisle: game.flight.aisle, position: game.flight.position,
+      from: game.flight.from, to: game.flight.to, clouds: game.flight.clouds,
       yaw: game.flight.yaw, pitch: game.flight.pitch, bank: game.flight.bank,
       speed: game.flight.speed, gear: game.flight.gear, rings: game.flight.rings, assist: game.flight.assist,
     },
     airport: { ...game.airport.state, photoStars: game.state.save.photoStars },
-    bestTimes: game.state.save.bestTimes,
+    bestTimes: game.state.bestTimes,
     player: player
       ? {
           animal: player.animal,
@@ -57,7 +63,7 @@ window.render_game_to_text = () => {
         }
       : null,
     progress: {
-      landmarks: game.state.save.unlockedLandmarks.length,
+      landmarks: game.state.badgeCount(),
       badges: game.state.save.unlockedLandmarks,
       goldenScarf: game.state.save.cosmetics.includes("golden-scarf"),
       gumleaves: game.state.save.gumleafScore,
